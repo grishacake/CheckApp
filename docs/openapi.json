@@ -3,7 +3,7 @@
   "info": {
     "title": "App Grabber API",
     "version": "0.1.0",
-    "description": "Авторизация: 1) зарегистрируйтесь через POST /api/auth/register; 2) выполните POST /api/auth/login; 3) скопируйте access_token; 4) нажмите Authorize и вставьте токен без префикса Bearer; 5) вызовите GET /api/auth/me. Пользователи сохраняются в PostgreSQL и остаются после перезапуска сервера."
+    "description": "Авторизация через HttpOnly-cookie: register → login → me → logout. После входа браузер сохраняет cookie автоматически. Для запросов с фронта используйте credentials: include. JWT в JSON не возвращается."
   },
   "servers": [
     {
@@ -12,7 +12,10 @@
     }
   ],
   "tags": [
-    { "name": "Auth", "description": "Регистрация, вход и профиль пользователя" },
+    {
+      "name": "Auth",
+      "description": "Регистрация, вход и профиль пользователя"
+    },
     {
       "name": "Apps",
       "description": "Карточка приложения Google Play"
@@ -25,8 +28,18 @@
       "name": "Health",
       "description": "Проверка сервера"
     },
-    { "name": "Favorites", "description": "Избранные сохранённые карточки приложений" },
-    { "name": "History", "description": "История просмотров карточек приложений" }
+    {
+      "name": "Favorites",
+      "description": "Избранные сохранённые карточки приложений"
+    },
+    {
+      "name": "History",
+      "description": "История просмотров карточек приложений"
+    },
+    {
+      "name": "Compare",
+      "description": "Сравнение сторов"
+    }
   ],
   "paths": {
     "/api/auth/register": {
@@ -44,7 +57,11 @@
               "schema": {
                 "$ref": "#/components/schemas/RegisterRequest"
               },
-              "example": { "email": "artem@example.com", "nickname": "Артём", "password": "example-password-123" }
+              "example": {
+                "email": "artem@example.com",
+                "nickname": "Артём",
+                "password": "example-password-123"
+              }
             }
           }
         },
@@ -61,6 +78,16 @@
           },
           "400": {
             "$ref": "#/components/responses/AuthBadRequest"
+          },
+          "403": {
+            "description": "Origin/Referer отсутствует или не разрешён.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "409": {
             "$ref": "#/components/responses/AuthConflict"
@@ -86,8 +113,8 @@
           "Auth"
         ],
         "operationId": "loginUser",
-        "summary": "Войти и получить JWT",
-        "description": "Возвращает access_token. Скопируйте его в Authorize без префикса Bearer, затем вызовите /api/auth/me.",
+        "summary": "Войти",
+        "description": "Устанавливает HttpOnly-cookie access_token. Возвращает только user. Браузер сохраняет cookie при credentials: include.",
         "requestBody": {
           "required": true,
           "content": {
@@ -95,17 +122,28 @@
               "schema": {
                 "$ref": "#/components/schemas/LoginRequest"
               },
-              "example": { "email": "artem@example.com", "password": "example-password-123" }
+              "example": {
+                "email": "artem@example.com",
+                "password": "example-password-123"
+              }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Токен и пользователь. Ответ не кешируется.",
+            "description": "Пользователь и cookie авторизации.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "Cookie access_token; HttpOnly; Path=/; SameSite зависит от настроек; Secure выключен по умолчанию для локального HTTP, включается через COOKIE_SECURE=true.",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -115,6 +153,16 @@
           },
           "401": {
             "$ref": "#/components/responses/AuthInvalidCredentials"
+          },
+          "403": {
+            "description": "Origin/Referer отсутствует или не разрешён.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "413": {
             "$ref": "#/components/responses/AuthTooLarge"
@@ -138,10 +186,10 @@
         ],
         "operationId": "getCurrentUser",
         "summary": "Получить свой профиль",
-        "description": "Нажмите Authorize и вставьте access_token из ответа входа. Профиль определяется по ID из JWT. Если токен недействителен или пользователь удалён из БД, возвращается 401.",
+        "description": "Профиль по cookie, установленной при login. Для браузера: credentials: include. Авторизация только через cookie.",
         "security": [
           {
-            "bearerAuth": []
+            "cookieAuth": []
           }
         ],
         "responses": {
@@ -202,7 +250,9 @@
         "description": "Свежая карточка возвращается из PostgreSQL без повторного парсинга. При отсутствии или устаревании данных запрос идёт в Google Play, результат сохраняется. Каждый успешный GET записывается в историю просмотров: без токена — анонимно, с токеном — для пользователя. Переданный неверный или просроченный токен даёт 401. APP_CACHE_TTL: по умолчанию 24h, 0 отключает чтение кеша.",
         "security": [
           {},
-          { "bearerAuth": [] }
+          {
+            "cookieAuth": []
+          }
         ],
         "parameters": [
           {
@@ -212,7 +262,8 @@
             "description": "Формат обратного домена",
             "schema": {
               "type": "string",
-              "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+              "pattern": "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$",
+              "maxLength": 255
             },
             "example": "com.uchi.app"
           }
@@ -251,6 +302,9 @@
               }
             }
           },
+          "401": {
+            "$ref": "#/components/responses/AuthUnauthorized"
+          },
           "404": {
             "description": "-",
             "content": {
@@ -268,13 +322,14 @@
             "description": "Ошибка чтения, сохранения карточки или записи просмотра в PostgreSQL",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Не удалось сохранить данные приложения" }
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Не удалось сохранить данные приложения"
+                }
               }
             }
-          },
-          "401": {
-            "$ref": "#/components/responses/AuthUnauthorized"
           },
           "502": {
             "description": "Ответ - сбой Google Play, блокировка, тайм-аут или ошибка разбора карточки.",
@@ -308,21 +363,61 @@
     },
     "/api/history": {
       "get": {
-        "tags": ["History"],
+        "tags": [
+          "History"
+        ],
         "operationId": "listHistory",
         "summary": "Получить историю просмотров",
         "description": "Возвращает карточки, просмотренные текущим пользователем, по времени просмотра от новых к старым. Анонимные просмотры не отображаются. Ответ не кешируется.",
-        "security": [{ "bearerAuth": [] }],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "parameters": [
-          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 } },
-          { "name": "offset", "in": "query", "schema": { "type": "integer", "minimum": 0, "default": 0 } }
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
         ],
         "responses": {
-          "200": { "description": "Страница истории просмотров.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/HistoryPage" } } } },
-          "400": { "$ref": "#/components/responses/AuthBadRequest" },
-          "401": { "$ref": "#/components/responses/AuthUnauthorized" },
-          "500": { "$ref": "#/components/responses/AuthInternalError" },
-          "504": { "$ref": "#/components/responses/AuthTimeout" }
+          "200": {
+            "description": "Страница истории просмотров.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AuthBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthUnauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/AuthInternalError"
+          },
+          "504": {
+            "$ref": "#/components/responses/AuthTimeout"
+          }
         }
       }
     },
@@ -336,7 +431,7 @@
         "description": "Возвращает сохранённые карточки текущего пользователя без обращения к Google Play.",
         "security": [
           {
-            "bearerAuth": []
+            "cookieAuth": []
           }
         ],
         "parameters": [
@@ -396,7 +491,7 @@
         "description": "Добавляет сохранённую карточку активного магазина. Повторное добавление успешно.",
         "security": [
           {
-            "bearerAuth": []
+            "cookieAuth": []
           }
         ],
         "parameters": [
@@ -415,7 +510,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+              "pattern": "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$",
+              "maxLength": 255
             },
             "example": "com.uchi.app"
           }
@@ -429,6 +525,16 @@
           },
           "401": {
             "$ref": "#/components/responses/AuthUnauthorized"
+          },
+          "403": {
+            "description": "Origin/Referer отсутствует или не разрешён.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "description": "Карточка не найдена или магазин неактивен при добавлении.",
@@ -457,7 +563,7 @@
         "description": "Удаляет приложение из избранного. Операция успешна, если записи уже нет.",
         "security": [
           {
-            "bearerAuth": []
+            "cookieAuth": []
           }
         ],
         "parameters": [
@@ -476,7 +582,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+              "pattern": "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$",
+              "maxLength": 255
             },
             "example": "com.uchi.app"
           }
@@ -490,6 +597,16 @@
           },
           "401": {
             "$ref": "#/components/responses/AuthUnauthorized"
+          },
+          "403": {
+            "description": "Origin/Referer отсутствует или не разрешён.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "500": {
             "$ref": "#/components/responses/AuthInternalError"
@@ -506,24 +623,52 @@
           "Search"
         ],
         "operationId": "searchApps",
-        "summary": "Найти приложения по словам, как в поиске Google Play",
-        "description": "Возвращает до 5 карточек в порядке выдачи Google Play. Ответ 2–4 секунды: каждая карточка — отдельный запрос к Google. Ничего не нашлось — 200 и пустой results. Если q - ссылка на карточку в Google Play или RuStore, возвращает одну карточку этого приложения (или пустой results, если его нет в Google Play).",
+        "summary": "Поиск приложений по тексту или ссылке",
+        "description": "Текст ищется в выбранных stores, по умолчанию google_play. До 5 карточек каждого магазина, до 10 суммарно. Источники запрашиваются параллельно. Результаты с одинаковым package name объединяются, основные поля берутся из первого выбранного магазина, в котором найден результат. Разные ID остаются отдельными карточками. stores каждого результата содержит подтверждённые источники и неизвестные соответствия. Дополнительные проверки того же ID ограничены общим сроком 2 секунды. Ошибка одного поискового источника даёт частичный HTTP 200 с состоянием sources. Ошибка всех источников даёт 502. Поиск в сохранённых карточках поддерживает любую часть package name без учёта регистра, например com.uchi или uchi. При отсутствии локальных результатов используется поиск выбранного магазина. Полнота совпадений package name во внешней выдаче не гарантируется. Для ссылок магазин определяется из URL. По ссылке доступны Google Play, RuStore и APKPure.",
         "parameters": [
           {
             "name": "q",
             "in": "query",
             "required": true,
-            "description": "Поисковая строка, 1–100 символов, UTF-8, или ссылка на карточку: https://play.google.com/store/apps/details?id=com.uchi.app, https://apps.rustore.ru/app/com.uchi.app (для ссылок ограничения длины нет)",
+            "description": "Поисковая строка длиной 1–100 символов в UTF-8 или ссылка на карточку. Можно передать https://play.google.com/store/apps/details?id=com.uchi.app, https://www.rustore.ru/catalog/app/ru.ivi.client, https://apps.rustore.ru/app/ru.ivi.client или https://apkpure.com/telegram/org.telegram.messenger. Ограничение в 100 символов применяется к поисковой строке.",
             "schema": {
               "type": "string",
               "minLength": 1
             },
             "example": "google chrome"
+          },
+          {
+            "name": "stores",
+            "in": "query",
+            "required": false,
+            "description": "Список магазинов через запятую. По умолчанию google_play. Повторы, пустой список и неизвестные магазины дают 400.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 2,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "google_play",
+                  "rustore"
+                ]
+              },
+              "default": [
+                "google_play"
+              ]
+            },
+            "example": [
+              "google_play",
+              "rustore"
+            ]
           }
         ],
         "responses": {
           "200": {
-            "description": "Ответ - найденные приложения",
+            "description": "Найденные приложения. Ссылка на отсутствующую карточку даёт пустой results.",
             "content": {
               "application/json": {
                 "schema": {
@@ -533,7 +678,7 @@
             }
           },
           "400": {
-            "description": "Ответ - пустой, слишком длинный или не UTF-8 запрос",
+            "description": "Некорректный запрос, ссылка или stores",
             "content": {
               "application/json": {
                 "schema": {
@@ -549,13 +694,17 @@
             "description": "Ошибка чтения кеша или сохранения карточек в PostgreSQL",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Не удалось сохранить данные приложения" }
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Не удалось сохранить данные приложения"
+                }
               }
             }
           },
           "502": {
-            "description": "Ответ - Google Play не ответил или тайм-аут",
+            "description": "Все выбранные поисковые источники недоступны либо источник ссылки не ответил.",
             "content": {
               "application/json": {
                 "schema": {
@@ -566,14 +715,941 @@
                 }
               }
             }
+          },
+          "501": {
+            "description": "Выбранный поиск ещё не подключён",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "logoutUser",
+        "summary": "Выйти из аккаунта",
+        "description": "Удаляет cookie. Работает без действующего JWT, повторный вызов тоже возвращает 204. Требует разрешённый Origin/Referer. Скопированный JWT не отзывается и действует до exp.",
+        "responses": {
+          "204": {
+            "description": "Cookie удалена.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "Cookie access_token; HttpOnly; Path=/; SameSite зависит от настроек; Secure выключен по умолчанию для локального HTTP, включается через COOKIE_SECURE=true.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недопустимый источник запроса."
+          }
+        }
+      }
+    },
+    "/api/compare": {
+      "get": {
+        "tags": [
+          "Compare"
+        ],
+        "operationId": "getUserComparison",
+        "summary": "Получить личный список сравнения с карточками",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Все элементы в порядке добавления, включая отсутствующие и недоступные приложения. Пустой список: items: [].",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserComparison"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный запрос. Пакет целиком отклонён.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется действующая cookie access_token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недопустимый Origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Ошибка чтения или записи PostgreSQL.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Истекло общее время обработки запроса.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": ""
+      },
+      "post": {
+        "tags": [
+          "Compare"
+        ],
+        "operationId": "addUserComparisonItems",
+        "summary": "Добавить приложения в личный список сравнения",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Пакет добавлен. Дубли по паре store + package_name игнорируются. Для получения карточек выполните GET /api/compare."
+          },
+          "400": {
+            "description": "Некорректный запрос. Пакет целиком отклонён.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется действующая cookie access_token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недопустимый Origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Тело запроса превышает 1 МиБ.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Ожидается Content-Type: application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Ошибка чтения или записи PostgreSQL.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Истекло общее время обработки запроса.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Передайте непустой массив items. Каждый элемент содержит либо url, либо store и package_name. Магазин из ссылки определяется автоматически; для package_name магазин обязателен. Количество элементов не фиксировано, размер JSON ограничен 1 МиБ. Весь пакет проверяется до записи и сохраняется атомарно. Добавление не обращается к магазинам; отсутствующие приложения остаются в списке со статусом not_found при чтении. Повторное добавление не меняет порядок и added_at. Список не ограничен двумя магазинами: store выбирает подключённый провайдер. Неподключённый магазин отклоняет весь пакет с 400. Ссылки пока распознаются только для Google Play и RuStore; для остальных подключённых магазинов передавайте store и package_name.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "items"
+                ],
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/components/schemas/ComparisonInput"
+                    }
+                  }
+                }
+              },
+              "example": {
+                "items": [
+                  {
+                    "url": "https://www.rustore.ru/catalog/app/ru.ivi.client"
+                  },
+                  {
+                    "store": "google_play",
+                    "package_name": "ru.ivi.client"
+                  },
+                  {
+                    "store": "rustore",
+                    "package_name": "ru.ozon.app.android"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{store}/{id}": {
+      "get": {
+        "tags": [
+          "Apps"
+        ],
+        "operationId": "getStoreApp",
+        "summary": "Получить карточку из выбранного магазина",
+        "description": "Магазины google_play, rustore и apkpure. Возвращает одну карточку model.App. Свежая карточка читается из кэша магазина. Отсутствующая или устаревшая карточка загружается из магазина и сохраняется в PostgreSQL. Успешный GET записывается в историю карточек с выбранным магазином. Авторизация необязательна, неверная cookie даёт 401. Отсутствие приложения даёт 404, временная ошибка магазина — 502.",
+        "security": [
+          {},
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "store",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "google_play",
+                "rustore",
+                "apkpure"
+              ]
+            },
+            "example": "rustore"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Формат обратного домена",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$",
+              "maxLength": 255
+            },
+            "example": "com.uchi.app"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ответ - карточка приложения",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/App"
+                },
+                "example": {
+                  "package_name": "com.uchi.app",
+                  "store_url": "https://play.google.com/store/apps/details?id=com.uchi.app&hl=ru",
+                  "name": "Учи.ру",
+                  "developer": "ООО \"Учи.ру\"",
+                  "icon_url": "https://play-lh.googleusercontent.com/example-icon",
+                  "category": "Образование",
+                  "rating": 4.2,
+                  "age_rating": "3+"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неизвестный магазин или некорректный package name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Некорректный формат package_name"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthUnauthorized"
+          },
+          "404": {
+            "description": "-",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Приложение не найдено в RuStore"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Ошибка чтения, сохранения карточки или записи просмотра в PostgreSQL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Не удалось сохранить данные приложения"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Магазин недоступен, истёк таймаут или не удалось разобрать карточку",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "$ref": "#/components/responses/AuthTimeout"
+          }
+        }
+      }
+    },
+    "/api/compare/all": {
+      "delete": {
+        "tags": [
+          "Compare"
+        ],
+        "operationId": "clearUserComparison",
+        "summary": "Очистить личный список сравнения",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Список очищен. Повторная очистка также возвращает 204."
+          },
+          "400": {
+            "description": "Некорректный запрос. Пакет целиком отклонён.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется действующая cookie access_token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недопустимый Origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Ошибка чтения или записи PostgreSQL.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Истекло общее время обработки запроса.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Удаляет только элементы сравнения текущего пользователя. Карточки кеша, избранное и история остаются. Параметры запроса не принимаются."
+      }
+    },
+    "/api/compare/{store}/{package_name}": {
+      "delete": {
+        "tags": [
+          "Compare"
+        ],
+        "operationId": "removeUserComparisonItem",
+        "summary": "Удалить одно приложение из личного сравнения",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Элемент удалён или уже отсутствовал."
+          },
+          "400": {
+            "description": "Некорректный запрос. Пакет целиком отклонён.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется действующая cookie access_token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недопустимый Origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Ошибка чтения или записи PostgreSQL.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Истекло общее время обработки запроса.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "store",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,49}$",
+              "description": "Код магазина сохранённого элемента. Удаление доступно и после отключения провайдера."
+            }
+          },
+          {
+            "name": "package_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$",
+              "maxLength": 255
+            }
+          }
+        ]
+      }
+    },
+    "/api/compare/favorites": {
+      "put": {
+        "tags": [
+          "Compare"
+        ],
+        "operationId": "saveFavoriteComparison",
+        "summary": "Сохранить произвольный набор в избранное",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Некорректный запрос. Пакет целиком отклонён.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется действующая cookie access_token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недопустимый Origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Тело запроса превышает 1 МиБ.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Ожидается Content-Type: application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Ошибка чтения или записи PostgreSQL.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Истекло общее время обработки запроса.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Успешный ответ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteComparison"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "items"
+                ],
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/components/schemas/ComparisonInput"
+                    }
+                  }
+                }
+              },
+              "example": {
+                "items": [
+                  {
+                    "url": "https://www.rustore.ru/catalog/app/ru.ivi.client"
+                  },
+                  {
+                    "store": "google_play",
+                    "package_name": "ru.ivi.client"
+                  },
+                  {
+                    "store": "rustore",
+                    "package_name": "ru.ozon.app.android"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "description": "Принимает items с произвольным количеством приложений из подключённых магазинов, без обязательной пары Google Play/RuStore. Для сохранения текущего сравнения передайте его состав. Сохраняет отдельный набор, не меняя текущий список /api/compare. Порядок и дубли элементов не влияют на идентичность набора: повтор возвращает тот же id и saved_at. Сохраняется состав, а не снимок карточек. Изменённый состав сохраняется новым набором; старый можно удалить по id."
+      },
+      "get": {
+        "tags": [
+          "Compare"
+        ],
+        "operationId": "listFavoriteComparisons",
+        "summary": "Получить избранные наборы сравнений",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteComparisonPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный запрос. Пакет целиком отклонён.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется действующая cookie access_token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недопустимый Origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Ошибка чтения или записи PostgreSQL.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Истекло общее время обработки запроса.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "description": "Возвращает состав сохранённых наборов пользователя без загрузки магазинов. Для получения карточек откройте набор по id."
+      }
+    },
+    "/api/compare/favorites/{id}": {
+      "get": {
+        "tags": [
+          "Compare"
+        ],
+        "operationId": "getFavoriteComparison",
+        "summary": "Открыть избранное сравнение с карточками",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteComparisonDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный запрос. Пакет целиком отклонён.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется действующая cookie access_token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недопустимый Origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Ошибка чтения или записи PostgreSQL.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Истекло общее время обработки запроса.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Сравнение отсутствует или принадлежит другому пользователю"
+          }
+        },
+        "description": "Загружает карточки сохранённого набора через кеш и провайдеры. Текущий список /api/compare не изменяется. Чужой или отсутствующий id возвращает 404.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Compare"
+        ],
+        "operationId": "deleteFavoriteComparison",
+        "summary": "Удалить избранный набор сравнения",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Элемент удалён или уже отсутствовал."
+          },
+          "400": {
+            "description": "Некорректный запрос. Пакет целиком отклонён.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется действующая cookie access_token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недопустимый Origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Ошибка чтения или записи PostgreSQL.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Истекло общее время обработки запроса.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Удаляет только собственный набор. Повторное удаление и чужой id возвращают 204 без изменения чужих данных. Текущий список сравнения не изменяется."
       }
     }
   },
   "components": {
     "securitySchemes": {
-      "bearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" }
+      "cookieAuth": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "access_token",
+        "description": "Устанавливается сервером при login. Ручной ввод в Swagger не нужен."
+      }
     },
     "responses": {
       "AuthBadRequest": {
@@ -647,20 +1723,12 @@
         }
       },
       "AuthUnauthorized": {
-        "description": "Отсутствует или недействителен Bearer-токен либо пользователь больше не существует.",
+        "description": "Отсутствует или недействительна cookie либо пользователь удалён.",
         "content": {
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/Error"
             }
-          }
-        },
-        "headers": {
-          "WWW-Authenticate": {
-            "schema": {
-              "type": "string"
-            },
-            "example": "Bearer"
           }
         }
       }
@@ -752,21 +1820,9 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "access_token",
-          "token_type",
           "user"
         ],
         "properties": {
-          "access_token": {
-            "type": "string",
-            "description": "JWT для Authorization: Bearer <token>. Срок действия указан в exp; по умолчанию 24 часа."
-          },
-          "token_type": {
-            "type": "string",
-            "enum": [
-              "Bearer"
-            ]
-          },
           "user": {
             "$ref": "#/components/schemas/User"
           }
@@ -794,7 +1850,7 @@
           "store_url": {
             "type": "string",
             "format": "uri",
-            "description": "Ссылка на карточку Google Play."
+            "description": "Ссылка на карточку в исходном магазине Google Play, RuStore или APKPure."
           },
           "name": {
             "type": "string",
@@ -821,12 +1877,12 @@
             "format": "double",
             "minimum": 0,
             "maximum": 5,
-            "description": "Рейтинг от 0 до 5.",
+            "description": "Рейтинг от 0 до 5. Значение 0 означает, что у приложения ещё нет оценок.",
             "example": 4.2
           },
           "age_rating": {
             "type": "string",
-            "description": "Возрастная метка Google Play в исходном виде: например 3+, 12+.",
+            "description": "Возрастная метка исходного магазина, например 0+, 3+, 12+.",
             "example": "3+"
           }
         },
@@ -903,22 +1959,54 @@
       },
       "View": {
         "type": "object",
-        "required": ["id", "store_app_id", "store", "app", "viewed_at"],
+        "required": [
+          "id",
+          "store_app_id",
+          "store",
+          "app",
+          "viewed_at"
+        ],
         "properties": {
-          "id": { "type": "integer", "format": "int64" },
-          "store_app_id": { "type": "integer", "format": "int64" },
-          "store": { "type": "string" },
-          "app": { "$ref": "#/components/schemas/App" },
-          "viewed_at": { "type": "string", "format": "date-time" }
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "store_app_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "store": {
+            "type": "string"
+          },
+          "app": {
+            "$ref": "#/components/schemas/App"
+          },
+          "viewed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
         }
       },
       "HistoryPage": {
         "type": "object",
-        "required": ["history", "limit", "offset"],
+        "required": [
+          "history",
+          "limit",
+          "offset"
+        ],
         "properties": {
-          "history": { "type": "array", "items": { "$ref": "#/components/schemas/View" } },
-          "limit": { "type": "integer" },
-          "offset": { "type": "integer" }
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/View"
+            }
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          }
         }
       },
       "SearchResult": {
@@ -936,10 +2024,17 @@
           },
           "results": {
             "type": "array",
-            "maxItems": 5,
-            "description": "Карточки в порядке выдачи Google Play.",
+            "maxItems": 10,
+            "description": "До 5 карточек каждого выбранного магазина. Одинаковые ID объединяются. Для ссылки — одна карточка или пустой массив.",
             "items": {
-              "$ref": "#/components/schemas/App"
+              "$ref": "#/components/schemas/SearchCard"
+            }
+          },
+          "sources": {
+            "type": "array",
+            "description": "Состояние каждого выбранного текстового поиска. Для поиска по ссылке поле может отсутствовать.",
+            "items": {
+              "$ref": "#/components/schemas/SearchSource"
             }
           }
         },
@@ -954,9 +2049,336 @@
               "icon_url": "https://play-lh.googleusercontent.com/example-icon",
               "category": "Связь",
               "rating": 4.1,
-              "age_rating": "3+"
+              "age_rating": "3+",
+              "stores": [
+                {
+                  "store": "google_play",
+                  "package_name": "com.android.chrome",
+                  "status": "ok"
+                },
+                {
+                  "store": "rustore",
+                  "status": "unknown"
+                }
+              ]
+            }
+          ],
+          "sources": [
+            {
+              "store": "google_play",
+              "status": "ok"
             }
           ]
+        }
+      },
+      "ComparisonStoreResult": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "not_found",
+              "unavailable"
+            ]
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "true для последней сохранённой карточки при временной ошибке магазина"
+          },
+          "app": {
+            "$ref": "#/components/schemas/App"
+          },
+          "fetched_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "status",
+          "stale"
+        ]
+      },
+      "ComparisonInput": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "url"
+            ],
+            "properties": {
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Ссылка Google Play, www.rustore.ru/catalog/app/... или apps.rustore.ru/app/.... HTTPS можно не указывать."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "store",
+              "package_name"
+            ],
+            "properties": {
+              "store": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,49}$",
+                "description": "Код магазина. Для добавления требуется подключённый провайдер и запись магазина в БД. Сейчас подключены google_play и rustore; сравнение поддерживает дополнительные провайдеры без изменения формата API."
+              },
+              "package_name": {
+                "type": "string",
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$",
+                "maxLength": 255
+              }
+            }
+          }
+        ]
+      },
+      "ComparisonSavedItem": {
+        "type": "object",
+        "required": [
+          "store",
+          "package_name",
+          "added_at"
+        ],
+        "properties": {
+          "store": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,49}$",
+            "description": "Код магазина. Для добавления требуется подключённый провайдер и запись магазина в БД. Сейчас подключены google_play и rustore; сравнение поддерживает дополнительные провайдеры без изменения формата API."
+          },
+          "package_name": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$",
+            "maxLength": 255
+          },
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ComparisonItemResult": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ComparisonSavedItem"
+          },
+          {
+            "$ref": "#/components/schemas/ComparisonStoreResult"
+          }
+        ]
+      },
+      "UserComparison": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComparisonItemResult"
+            }
+          }
+        }
+      },
+      "StoreAvailability": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "store",
+          "status"
+        ],
+        "properties": {
+          "store": {
+            "type": "string",
+            "enum": [
+              "google_play",
+              "rustore",
+              "apkpure"
+            ]
+          },
+          "package_name": {
+            "type": "string",
+            "description": "Подтверждённый ID карточки магазина. Для unknown может отсутствовать."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "not_found",
+              "unknown"
+            ],
+            "description": "ok — карточка подтверждена; unknown — соответствие или доступность не подтверждены. not_found зарезервирован для заранее известного соответствия ID. Отсутствие пробного одинакового ID оставляет unknown."
+          }
+        }
+      },
+      "SearchCard": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "package_name",
+          "store_url",
+          "name",
+          "developer",
+          "icon_url",
+          "category",
+          "rating",
+          "age_rating",
+          "stores"
+        ],
+        "properties": {
+          "package_name": {
+            "$ref": "#/components/schemas/App/properties/package_name"
+          },
+          "store_url": {
+            "$ref": "#/components/schemas/App/properties/store_url"
+          },
+          "name": {
+            "$ref": "#/components/schemas/App/properties/name"
+          },
+          "developer": {
+            "$ref": "#/components/schemas/App/properties/developer"
+          },
+          "icon_url": {
+            "$ref": "#/components/schemas/App/properties/icon_url"
+          },
+          "category": {
+            "$ref": "#/components/schemas/App/properties/category"
+          },
+          "rating": {
+            "$ref": "#/components/schemas/App/properties/rating"
+          },
+          "age_rating": {
+            "$ref": "#/components/schemas/App/properties/age_rating"
+          },
+          "stores": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 3,
+            "items": {
+              "$ref": "#/components/schemas/StoreAvailability"
+            },
+            "description": "Для карточки APKPure добавляется третий элемент с кодом apkpure."
+          }
+        }
+      },
+      "SearchSource": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "store",
+          "status"
+        ],
+        "properties": {
+          "store": {
+            "type": "string",
+            "enum": [
+              "google_play",
+              "rustore"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "unavailable"
+            ]
+          }
+        }
+      },
+      "FavoriteComparisonItem": {
+        "type": "object",
+        "required": [
+          "store",
+          "package_name"
+        ],
+        "properties": {
+          "store": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,49}$",
+            "description": "Код магазина. Для добавления требуется подключённый провайдер и запись магазина в БД. Сейчас подключены google_play и rustore; сравнение поддерживает дополнительные провайдеры без изменения формата API."
+          },
+          "package_name": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$",
+            "maxLength": 255
+          }
+        }
+      },
+      "FavoriteComparison": {
+        "type": "object",
+        "required": [
+          "id",
+          "items",
+          "saved_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "saved_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/FavoriteComparisonItem"
+            }
+          }
+        }
+      },
+      "FavoriteComparisonDetail": {
+        "type": "object",
+        "required": [
+          "id",
+          "items",
+          "saved_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "saved_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/ComparisonItemResult"
+            }
+          }
+        }
+      },
+      "FavoriteComparisonPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "offset"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FavoriteComparison"
+            }
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          }
         }
       }
     }
