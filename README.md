@@ -84,6 +84,8 @@ Compose передаёт `.env` в контейнер бэкенда; после
 }
 ```
 
+Перед запуском обновлённого сервера примените все миграции, включая `00007_comparison_favorite_sets.sql`.
+
 ## Структура
 
 ```
@@ -108,7 +110,7 @@ Dockerfile                Сборка образа
 
 Магазин определяется по ссылке. Для RuStore поддерживаются современные `www.rustore.ru/catalog/app/...`, `rustore.ru/catalog/app/...` и старые `apps.rustore.ru/app/...`. Package name сохраняет регистр. Обычная строка в `/api/search` ищет в выбранных `stores`.
 
-Фронт может независимо загружать карточки Google Play и RuStore для вкладок и режима сравнения. Когда идентификаторы отличаются, клиент задаёт оба явно. `/api/compare` остаётся доступным для агрегированного ответа и сохранённых пар.
+Фронт может независимо загружать карточки Google Play и RuStore для вкладок. `GET /api/compare` возвращает сохранённый список сравнения пользователя, а `/api/compare/favorites` работает с избранными наборами.
 
 ### Поиск в нескольких магазинах
 
@@ -129,7 +131,7 @@ GET /api/search?q=telegram&stores=google_play,rustore
 
 ### Карточки APKPure
 
-Перед запуском примените миграции Goose, включая `00006_seed_apkpure.sql`.
+Перед запуском примените миграции Goose, включая `00008_seed_apkpure.sql`.
 
 ```http
 GET /api/search?q=https%3A%2F%2Fapkpure.com%2Ftelegram%2Forg.telegram.messenger
