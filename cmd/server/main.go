@@ -17,6 +17,7 @@ import (
 	"app-grabber-backend/docs"
 	"app-grabber-backend/internal/apkpure"
 	"app-grabber-backend/internal/app"
+	"app-grabber-backend/internal/appgallery"
 	"app-grabber-backend/internal/auth"
 	"app-grabber-backend/internal/comparison"
 	"app-grabber-backend/internal/googleplay"
@@ -142,6 +143,7 @@ func run(ctx context.Context) error {
 		"apkpure":     apkHandler,
 	})))
 	mux.HandleFunc("GET /api/search", searchHandler.Search)
+	mux.HandleFunc("GET /api/appgallery/preview", httpapi.AppGalleryPreviewHandler(appgallery.Client{}))
 
 	server := &http.Server{
 		Addr:              addr,
