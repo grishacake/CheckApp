@@ -18,7 +18,7 @@
     },
     {
       "name": "Apps",
-      "description": "Карточка приложения Google Play"
+      "description": "Карточки приложений из магазинов"
     },
     {
       "name": "Search",
@@ -718,6 +718,60 @@
           },
           "501": {
             "description": "Выбранный поиск ещё не подключён",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/appgallery/preview": {
+      "get": {
+        "tags": [
+          "Apps"
+        ],
+        "operationId": "getAppGalleryPreview",
+        "summary": "Получить предпросмотр карточки AppGallery по ссылке",
+        "parameters": [
+          {
+            "name": "url",
+            "in": "query",
+            "required": true,
+            "description": "Ссылка на карточку AppGallery в формате /app/C…, /#/app/C… или /marketshare/app/C…",
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "example": "https://appgallery.huawei.com/app/C110741745"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Предпросмотр карточки AppGallery",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppGalleryPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Отсутствует ссылка или её формат не поддерживается",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "AppGallery недоступен или не вернул метаданные карточки",
             "content": {
               "application/json": {
                 "schema": {
@@ -1825,6 +1879,37 @@
         "properties": {
           "user": {
             "$ref": "#/components/schemas/User"
+          }
+        }
+      },
+      "AppGalleryPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "app_id",
+          "name",
+          "icon_url",
+          "store_url"
+        ],
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "pattern": "^C[0-9]+$",
+            "description": "Идентификатор приложения в AppGallery",
+            "example": "C110741745"
+          },
+          "name": {
+            "type": "string",
+            "example": "Госуслуги Моя школа"
+          },
+          "icon_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "store_url": {
+            "type": "string",
+            "format": "uri",
+            "example": "https://appgallery.huawei.com/app/C110741745"
           }
         }
       },
