@@ -79,7 +79,8 @@ func run(ctx context.Context) error {
 	catalog := app.NewCatalog(gp, gp, cards, "google_play", cacheTTL).WithSearchTTL(searchTTL)
 	ru := rustore.Client{HTTP: &http.Client{Timeout: 10 * time.Second}}
 	ruCatalog := app.NewCatalog(ru, ru, cards, "rustore", cacheTTL).WithSearchTTL(searchTTL)
-	apkCatalog := app.NewCatalog(apkpure.Client{}, nil, cards, "apkpure", cacheTTL)
+	apk := apkpure.Client{}
+	apkCatalog := app.NewCatalog(apk, nil, cards, "apkpure", cacheTTL)
 	handler := httpapi.NewHandler(catalog, 10*time.Second)
 	storeSearch := app.NewStoreSearch(
 		map[string]app.Searcher{"google_play": catalog, "rustore": ruCatalog},
@@ -126,8 +127,11 @@ func run(ctx context.Context) error {
 	historyHandler.RegisterRoutes(mux)
 	comparisonRepo := postgres.NewComparisonRepository(pool)
 	compare := httpapi.ComparisonHandler{
-		Service: &comparison.Service{Providers: map[string]app.Provider{"google_play": gp, "rustore": ru}, Cache: cards, TTL: cacheTTL, StoreTimeout: 9 * time.Second},
-		Items:   comparisonRepo, Favorites: comparisonRepo, History: historyHandler,
+		Service: &comparison.Service{
+			Providers: map[string]app.Provider{"google_play": gp, "rustore": ru, "apkpure": apk},
+			Cache:     cards, TTL: cacheTTL, StoreTimeout: 9 * time.Second,
+		},
+		Items: comparisonRepo, Favorites: comparisonRepo, History: historyHandler,
 	}
 	compare.RegisterRoutes(mux)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
