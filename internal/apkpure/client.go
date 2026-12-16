@@ -11,7 +11,7 @@ import (
 	"app-grabber-backend/internal/model"
 )
 
-const cardHost = "apkpure.com"
+const cardHost = "apkpure.net"
 
 type Client struct {
 	HTTP *http.Client
