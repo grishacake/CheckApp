@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -15,6 +16,21 @@ import (
 type transportFunc func(*http.Request) (*http.Response, error)
 
 func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestParseAPKPureNetPage(t *testing.T) {
+	page, err := os.Open("testdata/telegram-net.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer page.Close()
+	card, err := Parse(page, "org.telegram.messenger")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card.Name != "Telegram" || card.Developer != "Telegram FZ-LLC" || card.Category != "Communication" || card.Rating != 4.2 || card.IconURL == "" {
+		t.Fatalf("unexpected page data: %+v", card)
+	}
+}
 
 func TestGetAppUpstreamStatus(t *testing.T) {
 	for _, tc := range []struct {
@@ -28,7 +44,7 @@ func TestGetAppUpstreamStatus(t *testing.T) {
 		{http.StatusOK, ErrInvalidPage},
 	} {
 		client := Client{HTTP: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
-			if r.URL.String() != "https://apkpure.com/p/com.example.Missing" {
+			if r.URL.String() != "https://apkpure.net/p/com.example.Missing" {
 				t.Errorf("request URL = %s", r.URL)
 			}
 			return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(""))}, nil

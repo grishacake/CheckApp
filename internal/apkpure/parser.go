@@ -60,7 +60,7 @@ func Parse(r io.Reader, packageName string) (model.App, error) {
 	if canonical.Length() != 1 || !ok || link.Store != "apkpure" || link.PackageName != packageName || !httpsURL(storeURL) {
 		return model.App{}, fmt.Errorf("%w: unexpected canonical URL", ErrInvalidPage)
 	}
-	heading := doc.Find(".app-info h1").First()
+	heading := doc.Find(".app-info h1, .head-app-info h1").First()
 	name := strings.TrimSpace(heading.Text())
 	if name == "" {
 		return model.App{}, fmt.Errorf("%w: application name missing", ErrInvalidPage)
@@ -70,7 +70,7 @@ func Parse(r io.Reader, packageName string) (model.App, error) {
 		return model.App{}, err
 	}
 
-	icon, _ := heading.Closest(".app-info").Find(".app-icon img").First().Attr("src")
+	icon, _ := heading.Closest(".app-info, .head-app-info").Find(".app-icon img, img.app-icon-img").First().Attr("src")
 	card := model.App{
 		PackageName: packageName,
 		StoreURL:    storeURL,
@@ -103,8 +103,17 @@ func findApplication(doc *goquery.Document, name string) (mobileApplication, err
 	for _, script := range doc.Find(`script[type="application/ld+json"]`).EachIter() {
 		raw := strings.TrimSpace(script.Text())
 		nodes := []json.RawMessage{json.RawMessage(raw)}
-		if strings.HasPrefix(raw, "[") && json.Unmarshal([]byte(raw), &nodes) != nil {
-			continue
+		if strings.HasPrefix(raw, "[") {
+			if json.Unmarshal([]byte(raw), &nodes) != nil {
+				continue
+			}
+		} else {
+			var graph struct {
+				Nodes []json.RawMessage `json:"@graph"`
+			}
+			if json.Unmarshal([]byte(raw), &graph) == nil && len(graph.Nodes) > 0 {
+				nodes = graph.Nodes
+			}
 		}
 		for _, node := range nodes {
 			var entry mobileApplication
