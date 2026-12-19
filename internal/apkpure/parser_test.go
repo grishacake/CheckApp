@@ -43,7 +43,7 @@ func TestParseSavedCards(t *testing.T) {
 				t.Fatal(err)
 			}
 			if card.PackageName != tc.id || card.Name != tc.name || card.Developer != tc.developer ||
-				card.AgeRating != tc.age || card.Category != "Communication" || card.Rating != tc.rating ||
+				card.AgeRating != tc.age || card.Category != "Связь" || card.Rating != tc.rating ||
 				!strings.HasSuffix(card.StoreURL, "/"+tc.id) || !strings.Contains(card.IconURL, "/icon.png") {
 				t.Fatalf("unexpected card: %+v", card)
 			}
@@ -68,7 +68,7 @@ func TestParseAPKPureShortMetadataName(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if card.Name != tc.name || card.Developer != tc.developer || card.Category != tc.category ||
+			if card.Name != tc.name || card.Developer != tc.developer || card.CategoryOriginal == nil || *card.CategoryOriginal != tc.category ||
 				card.Rating != tc.rating || card.StoreURL != "https://apkpure.net/p/"+tc.id {
 				t.Fatalf("unexpected card: %+v", card)
 			}
@@ -130,5 +130,21 @@ func TestParseUnratedCard(t *testing.T) {
 	}
 	if card.PackageName != "com.example.MixedCase" || card.Rating != 0 || card.AgeRating != "" {
 		t.Fatalf("unexpected card: %+v", card)
+	}
+}
+
+func TestAPKPureOldReleaseMetadata(t *testing.T) {
+	const id = "org.telegram.messenger"
+	card, err := Parse(bytes.NewReader(savedPage(t, id)), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(card.Screenshots) != 7 || strings.Contains(card.Screenshots[0], "screen-0.jpg") ||
+		card.DeveloperEmail != nil || card.UpdatedAt == nil || *card.UpdatedAt != "2026-11-24" ||
+		card.Version == nil || *card.Version != "13.3.1" ||
+		card.SizeBytes == nil || *card.SizeBytes != 40160461 || card.SizePrecision == nil || *card.SizePrecision != "approximate" ||
+		card.RatingsCount == nil || *card.RatingsCount != 2166 ||
+		card.Downloads == nil || card.Downloads.Value != 32000000 || card.Downloads.Precision != "approximate" {
+		t.Fatalf("unexpected .com metadata: %+v", card.Metadata)
 	}
 }

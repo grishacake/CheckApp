@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -69,7 +70,7 @@ func TestParseDetails_NoCard(t *testing.T) {
 		[]byte("<html>captcha</html>"),
 		fakePage(map[string]any{pathTitle: "Similar app"}),
 	} {
-		if d := parseDetails(page); d != (details{}) {
+		if d := parseDetails(page); !reflect.DeepEqual(d, details{}) {
 			t.Errorf("details = %+v, want empty", d)
 		}
 	}
@@ -98,4 +99,42 @@ func setPath(node any, path []string, v any) any {
 	}
 	arr[i] = setPath(arr[i], path[1:], v)
 	return arr
+}
+
+func TestMetadataFromPlayCard(t *testing.T) {
+	page, err := readGzip(fixturePath("com.uchi.app", "ru"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := toModel("com.uchi.app", parseDetails(page), "ru", "ru")
+	// The fixture lists 15 images, including five duplicate URLs.
+	if len(card.Screenshots) != 10 || !strings.HasPrefix(card.Screenshots[0], "https://play-lh.googleusercontent.com/") ||
+		card.DeveloperEmail == nil || *card.DeveloperEmail != "support.mobile@uchi.ru" ||
+		card.UpdatedAt == nil || *card.UpdatedAt != "2026-10-02" || card.Version == nil || *card.Version != "1.102" ||
+		card.SizeBytes != nil || card.SizePrecision != nil ||
+		card.RatingsCount == nil || *card.RatingsCount != 95598 ||
+		card.Downloads == nil || card.Downloads.Value != 10000000 || card.Downloads.Precision != "at_least" {
+		t.Fatalf("unexpected Google Play metadata: %+v", card.Metadata)
+	}
+}
+
+func TestPlayOptionalFields(t *testing.T) {
+	d := parseDetails(fakePage(map[string]any{
+		pathDeveloperURL:   "/store/apps/dev?id=1",
+		pathContentRating:  "T (13+)",
+		pathSupportEmail:   "invalid",
+		pathDeveloperEmail: "dev@example.com",
+		pathUpdated:        1740000000000, // unexpected milliseconds
+		pathRatingsCount:   0,
+		pathMinInstalls:    -1,
+		pathVersion:        []string{"invalid"},
+	}))
+	card := toModel("com.example.test", d, "ru", "us")
+	if card.AgeRating != "13+" || card.AgeRatingOriginal == nil || *card.AgeRatingOriginal != "T (13+)" ||
+		card.AgeGroup == nil || *card.AgeGroup != "teen" ||
+		card.RatingsCount == nil || *card.RatingsCount != 0 || card.Downloads != nil ||
+		card.UpdatedAt != nil || card.Version != nil || card.Screenshots != nil ||
+		card.DeveloperEmail == nil || *card.DeveloperEmail != "dev@example.com" {
+		t.Fatalf("unexpected optional fields: %+v", card)
+	}
 }

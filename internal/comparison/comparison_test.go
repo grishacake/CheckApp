@@ -65,3 +65,26 @@ func TestStoreFailureDiagnostics(t *testing.T) {
 		})
 	}
 }
+
+type legacyCache struct{ cachedCard }
+
+func (legacyCache) Lookup(_ context.Context, _, id string) (model.App, time.Time, error) {
+	return model.App{PackageName: id, Name: "old", Legacy: true}, time.Now(), nil
+}
+
+func TestLegacyCacheRequiresRefreshAndCanStillFallback(t *testing.T) {
+	s := Service{Cache: legacyCache{}, TTL: time.Hour, StoreTimeout: time.Second}
+	for _, tc := range []struct {
+		failure error
+		status  string
+		stale   bool
+	}{
+		{context.DeadlineExceeded, "ok", true},
+		{app.ErrNotFound, "not_found", false},
+	} {
+		result, err := s.lookupWithin(context.Background(), context.Background(), "apkpure", "ru.example.app", failedProvider{tc.failure})
+		if err != nil || result.Status != tc.status || result.Stale != tc.stale || (result.App != nil) != tc.stale {
+			t.Fatalf("failure %v: result = %+v, err = %v", tc.failure, result, err)
+		}
+	}
+}

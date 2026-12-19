@@ -50,7 +50,7 @@ func TestCatalogSavesFreshResults(t *testing.T) {
 	})
 	catalog := NewCatalog(source, source, repo, "google_play", time.Hour)
 	card, err := catalog.GetApp(ctx, first.PackageName)
-	if err != nil || card != first {
+	if err != nil || !reflect.DeepEqual(card, first) {
 		t.Fatalf("GetApp changed the parsed response: %v", err)
 	}
 	cards, err := catalog.Search(ctx, "example", 5)
@@ -95,7 +95,7 @@ func TestCatalogPersistenceFailure(t *testing.T) {
 		return storageErr
 	}), "google_play", time.Hour)
 	got, err := catalog.GetApp(context.Background(), card.PackageName)
-	if got != (model.App{}) || !errors.Is(err, ErrPersistence) || !errors.Is(err, storageErr) {
+	if !reflect.DeepEqual(got, model.App{}) || !errors.Is(err, ErrPersistence) || !errors.Is(err, storageErr) {
 		t.Fatalf("GetApp did not report storage failure: %v", err)
 	}
 	cards, err := catalog.Search(context.Background(), "example", 5)

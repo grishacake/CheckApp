@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -102,7 +103,17 @@ func TestParseSavedPages(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != want {
+			if got.CategoryOriginal == nil || *got.CategoryOriginal != want.Category {
+				t.Fatalf("original category = %v, want %q", got.CategoryOriginal, want.Category)
+			}
+			switch want.Category {
+			case "Общение":
+				want.Category = "Связь"
+			case "Полезные инструменты":
+				want.Category = "Инструменты"
+			}
+			got.Metadata = model.Metadata{} // additional fields checked separately below
+			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("card = %+v, want %+v", got, want)
 			}
 		})
@@ -132,7 +143,7 @@ func TestParseRejectsInvalidPages(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			card, err := rustore.Parse(strings.NewReader(tc.page), tc.packageName)
-			if !errors.Is(err, rustore.ErrInvalidPage) || card != (model.App{}) {
+			if !errors.Is(err, rustore.ErrInvalidPage) || !reflect.DeepEqual(card, model.App{}) {
 				t.Fatalf("Parse returned card=%+v error=%v; want empty card and ErrInvalidPage", card, err)
 			}
 		})
@@ -150,7 +161,7 @@ func TestParseReaderErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			card, err := rustore.Parse(tc.reader, "ru.ozon.app.android")
-			if !errors.Is(err, rustore.ErrInvalidPage) || card != (model.App{}) {
+			if !errors.Is(err, rustore.ErrInvalidPage) || !reflect.DeepEqual(card, model.App{}) {
 				t.Fatalf("Parse returned card=%+v error=%v; want empty card and ErrInvalidPage", card, err)
 			}
 			if tc.name == "read failure" && !errors.Is(err, io.ErrUnexpectedEOF) {
@@ -178,7 +189,7 @@ func TestParseUnavailableSavedPage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			card, err := rustore.Parse(strings.NewReader(tc.page), id)
-			if card != (model.App{}) || !errors.Is(err, tc.want) {
+			if !reflect.DeepEqual(card, model.App{}) || !errors.Is(err, tc.want) {
 				t.Fatalf("card=%+v err=%v, want %v", card, err, tc.want)
 			}
 		})
@@ -204,7 +215,7 @@ func TestParseHiddenCardWithInStockOffer(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			card, err := rustore.Parse(strings.NewReader(tc.page), id)
-			if !errors.Is(err, tc.want) || card != (model.App{}) {
+			if !errors.Is(err, tc.want) || !reflect.DeepEqual(card, model.App{}) {
 				t.Fatalf("card=%+v err=%v, want %v", card, err, tc.want)
 			}
 		})
@@ -218,7 +229,7 @@ func TestParseVisibleNoRatingsOverridesJSONLD(t *testing.T) {
 		t.Fatal(err)
 	}
 	card, err := rustore.Parse(bytes.NewReader(data), id)
-	if err != nil || card.Rating != 0 || card.PackageName != id || card.Developer != "Rolling Panda Arts" {
+	if err != nil || card.Rating != 0 || card.RatingsCount == nil || *card.RatingsCount != 0 || card.PackageName != id || card.Developer != "Rolling Panda Arts" {
 		t.Fatalf("card=%+v err=%v", card, err)
 	}
 	for _, invalid := range []string{
@@ -228,6 +239,51 @@ func TestParseVisibleNoRatingsOverridesJSONLD(t *testing.T) {
 	} {
 		if _, err := rustore.Parse(strings.NewReader(invalid), id); !errors.Is(err, rustore.ErrInvalidPage) {
 			t.Fatalf("expected invalid rating markup, got %v", err)
+		}
+	}
+}
+
+func TestRuStoreMetadata(t *testing.T) {
+	const id = "ru.ozon.app.android"
+	card, err := rustore.Parse(bytes.NewReader(savedPage(t, id)), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(card.Screenshots) != 7 || !strings.HasPrefix(card.Screenshots[0], "https://static.rustore.ru/") ||
+		card.DeveloperEmail == nil || *card.DeveloperEmail != "help@ozon.ru" ||
+		card.UpdatedAt == nil || *card.UpdatedAt != "2026-11-03" || card.Version == nil || *card.Version != "19.42.0" ||
+		card.SizeBytes == nil || *card.SizeBytes != 116546905 || card.SizePrecision == nil || *card.SizePrecision != model.Exact ||
+		card.RatingsCount == nil || *card.RatingsCount != 182315 ||
+		card.Downloads == nil || *card.Downloads != (model.Downloads{Value: 70000000, Precision: model.AtLeast}) {
+		t.Fatalf("unexpected RuStore metadata: %+v", card.Metadata)
+	}
+}
+
+func TestRuStoreUpperBoundAndNoRatings(t *testing.T) {
+	const id = "mobi.avva.lider"
+	page := append(savedPage(t, id), []byte(`<a href="mailto:unrelated@example.org">Contact</a>`)...)
+	card, err := rustore.Parse(bytes.NewReader(page), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card.DeveloperEmail != nil || card.RatingsCount == nil || *card.RatingsCount != 0 ||
+		card.Downloads == nil || *card.Downloads != (model.Downloads{Value: 1000, Precision: model.AtMost}) {
+		t.Fatalf("unexpected fields: %+v", card.Metadata)
+	}
+}
+
+func TestRuStoreOptionalRatingCount(t *testing.T) {
+	const id = "ru.ozon.app.android"
+	page := string(savedPage(t, id))
+	for _, count := range []string{`"182315"`, `"unavailable"`} {
+		input := strings.Replace(page, `"ratingCount":182315`, `"ratingCount":`+count, 1)
+		card, err := rustore.Parse(strings.NewReader(input), id)
+		if err != nil || card.Rating != 4.4 {
+			t.Fatalf("ratingCount=%s: rating=%v, err=%v", count, card.Rating, err)
+		}
+		if count == `"182315"` && (card.RatingsCount == nil || *card.RatingsCount != 182315) ||
+			count == `"unavailable"` && card.RatingsCount != nil {
+			t.Fatalf("ratingCount=%s: count=%v", count, card.RatingsCount)
 		}
 	}
 }

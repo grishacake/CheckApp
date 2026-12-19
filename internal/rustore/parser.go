@@ -8,13 +8,17 @@ import (
 	"io"
 	"math"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"app-grabber-backend/internal/app"
+	"app-grabber-backend/internal/metadata"
 	"app-grabber-backend/internal/model"
+
 	"github.com/PuerkitoBio/goquery"
+	"github.com/tidwall/gjson"
 )
 
 var ErrInvalidPage = errors.New("invalid rustore page")
@@ -33,6 +37,7 @@ func (t *schemaTypes) UnmarshalJSON(data []byte) error {
 }
 
 type schemaNode struct {
+	raw           json.RawMessage
 	Type          schemaTypes     `json:"@type"`
 	ID            string          `json:"@id"`
 	Name          string          `json:"name"`
@@ -53,7 +58,6 @@ type schemaNode struct {
 }
 
 type schemaRating struct {
-	Count *int64   `json:"ratingCount"`
 	Value *float64 `json:"ratingValue"`
 }
 
@@ -141,13 +145,16 @@ func Parse(r io.Reader, packageName string) (model.App, error) {
 	if err != nil {
 		return model.App{}, err
 	}
-	card.Rating, err = readRating(doc, heading, details.Rating)
+	card.Metadata = metadata.JSONLD(gjson.ParseBytes(details.raw))
+	card.Rating, err = readRating(doc, heading, details.Rating, card.RatingsCount)
 	if err != nil {
 		return model.App{}, err
 	}
 	if card.Developer == "" || card.Category == "" || card.AgeRating == "" || !validImageURL(card.IconURL) {
 		return model.App{}, fmt.Errorf("%w: incomplete application data", ErrInvalidPage)
 	}
+	readPublicFields(&card, title)
+	metadata.NormalizeLabels(&card)
 	return card, nil
 }
 
@@ -193,6 +200,7 @@ func decodeSchema(data []byte, depth int) ([]schemaNode, error) {
 		node := schemaNode{Type: header.Type}
 		fields := make(map[string]any)
 		if slices.Contains(header.Type, "SoftwareApplication") {
+			node.raw = data
 			fields = map[string]any{
 				"name": &node.Name, "url": &node.URL, "image": &node.Image,
 				"contentRating": &node.ContentRating, "author": &node.Author,
@@ -276,22 +284,13 @@ func readCategory(nodes []schemaNode) (string, error) {
 	return category, nil
 }
 
-func readRating(doc *goquery.Document, name string, metadata *schemaRating) (float64, error) {
-	noRatings := false
-	hasRatings := false
-	if metadata != nil {
-		if metadata.Count != nil {
-			if *metadata.Count < 0 {
-				return 0, fmt.Errorf("%w: invalid rating count", ErrInvalidPage)
-			}
-			noRatings = *metadata.Count == 0
-			hasRatings = *metadata.Count > 0
-		}
-		if metadata.Value != nil {
-			value := *metadata.Value
-			if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > 5 || (noRatings && value > 0) || (hasRatings && value == 0) {
-				return 0, fmt.Errorf("%w: inconsistent rating data", ErrInvalidPage)
-			}
+func readRating(doc *goquery.Document, name string, source *schemaRating, count *int64) (float64, error) {
+	noRatings := count != nil && *count == 0
+	hasRatings := count != nil && *count > 0
+	if source != nil && source.Value != nil {
+		value := *source.Value
+		if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > 5 || (noRatings && value > 0) || (hasRatings && value == 0) {
+			return 0, fmt.Errorf("%w: inconsistent rating data", ErrInvalidPage)
 		}
 	}
 	const appScope = `[itemscope][itemtype~="https://schema.org/SoftwareApplication"]`
@@ -313,14 +312,12 @@ func readRating(doc *goquery.Document, name string, metadata *schemaRating) (flo
 	if orphaned.Length() > 0 {
 		return 0, fmt.Errorf("%w: rating data outside aggregateRating", ErrInvalidPage)
 	}
-	if groups.Length() == 0 && metadata != nil {
+	if groups.Length() == 0 && source != nil {
 		// RuStore sometimes keeps a few ratings in JSON-LD while explicitly
 		// showing no public score. Missing markup alone is not a zero rating.
 		header := scope.Find("h1").First().Closest(`[data-testid="main-info"]`)
-		for _, row := range header.Find("li").EachIter() {
-			if normalizeText(row.Text()) == "Рейтинг: 0,0 (Нет оценок)" {
-				return 0, nil
-			}
+		if noPublicRatings(header) {
+			return 0, nil
 		}
 	}
 	value := scope.Find(`[itemprop~="aggregateRating"] [itemprop~="ratingValue"]`).FilterFunction(func(_ int, s *goquery.Selection) bool {
@@ -328,7 +325,7 @@ func readRating(doc *goquery.Document, name string, metadata *schemaRating) (flo
 		owner := aggregate.ParentsFiltered(`[itemscope]`).First()
 		return aggregate.Length() == 1 && owner.Get(0) == scope.Get(0) && s.Closest(`[itemscope]`).Get(0) == aggregate.Get(0)
 	})
-	if value.Length() == 0 && (noRatings || (metadata == nil && groups.Length() == 0)) {
+	if value.Length() == 0 && (noRatings || (source == nil && groups.Length() == 0)) {
 		// Ноль сохраняет общий числовой контракт карточки для приложения без оценок.
 		return 0, nil
 	}
@@ -354,4 +351,63 @@ func normalizeText(text string) string {
 func validImageURL(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil
+}
+
+func noPublicRatings(header *goquery.Selection) bool {
+	for _, row := range header.Find("li").EachIter() {
+		if normalizeText(row.Text()) == "Рейтинг: 0,0 (Нет оценок)" {
+			return true
+		}
+	}
+	return false
+}
+
+func readPublicFields(card *model.App, title *goquery.Selection) {
+	header := title.Closest(`[data-testid="main-info"]`)
+	if card.Rating == 0 && noPublicRatings(header) {
+		card.RatingsCount = new(int64)
+	}
+	for _, row := range header.Find("li").EachIter() {
+		if value, ok := strings.CutPrefix(normalizeText(row.Text()), "Скачиваний:"); ok {
+			card.Downloads = parseDownloads(value)
+			break
+		}
+	}
+	view := title.Closest(`[data-testid="app-view"]`)
+	for _, link := range view.Find(`a[href^="mailto:"]`).EachIter() {
+		if normalizeText(link.Prev().Text()) != "Поддержка приложения" {
+			continue
+		}
+		href, _ := link.Attr("href")
+		address, _, _ := strings.Cut(strings.TrimPrefix(href, "mailto:"), "?")
+		if email := metadata.Email(address); email != nil {
+			card.DeveloperEmail = email
+			break
+		}
+	}
+}
+
+var downloadsPattern = regexp.MustCompile(`^(до |от )?([0-9]+(?: [0-9]{3})*(?:[.,][0-9]+)?) ?(тыс|млн|млрд)?\.? ?(\+)?$`)
+
+func parseDownloads(raw string) *model.Downloads {
+	parts := downloadsPattern.FindStringSubmatch(strings.ToLower(normalizeText(raw)))
+	if parts == nil || (parts[1] == "до " && parts[4] != "") {
+		return nil
+	}
+	value := strings.NewReplacer(" ", "", ",", ".").Replace(parts[2])
+	n, err := strconv.ParseFloat(value, 64)
+	n *= map[string]float64{"": 1, "тыс": 1e3, "млн": 1e6, "млрд": 1e9}[parts[3]]
+	if err != nil || n >= math.MaxInt64 || math.Round(n) != n {
+		return nil
+	}
+	precision := model.Exact
+	switch {
+	case parts[1] == "до ":
+		precision = model.AtMost
+	case parts[1] == "от " || parts[4] == "+":
+		precision = model.AtLeast
+	case parts[3] != "":
+		precision = model.Approximate
+	}
+	return &model.Downloads{Value: int64(n), Precision: precision}
 }
