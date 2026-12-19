@@ -109,3 +109,57 @@ func TestStoreSearchErrorsAndEmptySuccess(t *testing.T) {
 		})
 	}
 }
+
+func TestThreeStoresMergeByIDAndSkipUnavailableProvider(t *testing.T) {
+	storeErr := errors.New("catalog unavailable")
+	searchers := map[string]Searcher{
+		"google_play": catalogSource{cards: []model.App{{PackageName: "com.Same", Name: "Google first"}}},
+		"rustore":     catalogSource{err: storeErr},
+		"apkpure": catalogSource{cards: []model.App{
+			{PackageName: "com.Same", Name: "APKPure first"},
+			{PackageName: "com.same", Name: "Case sensitive"},
+		}},
+	}
+	service := NewStoreSearch(searchers, map[string]Provider{
+		"rustore": storeProviderFunc(func(ctx context.Context, id string) (model.App, error) {
+			t.Errorf("unavailable store was queried again for %s", id)
+			return model.App{}, storeErr
+		}),
+	})
+	for _, order := range [][]string{{"google_play", "rustore", "apkpure"}, {"apkpure", "google_play", "rustore"}} {
+		results, sources, err := service.Search(context.Background(), "app", order, 5)
+		if err != nil || len(results) != 2 || len(sources) != 3 {
+			t.Fatalf("order=%v results=%+v sources=%+v err=%v", order, results, sources, err)
+		}
+		for i, source := range sources {
+			status := "ok"
+			if order[i] == "rustore" {
+				status = "unavailable"
+			}
+			if source.Store != order[i] || source.Status != status {
+				t.Fatalf("sources=%+v", sources)
+			}
+		}
+		want := []StoreRef{
+			{Store: "google_play", PackageName: "com.Same", Status: "ok"},
+			{Store: "rustore", Status: "unknown"},
+			{Store: "apkpure", PackageName: "com.Same", Status: "ok"},
+		}
+		first := map[string]string{"google_play": "Google first", "apkpure": "APKPure first"}[order[0]]
+		if results[0].Name != first || !reflect.DeepEqual(results[0].Stores, want) || results[1].PackageName != "com.same" {
+			t.Fatalf("order=%v results=%+v", order, results)
+		}
+	}
+}
+
+func TestAPKPureAvailabilityAcrossStores(t *testing.T) {
+	service := NewStoreSearch(nil, map[string]Provider{"apkpure": storeProviderFunc(func(_ context.Context, id string) (model.App, error) {
+		return model.App{PackageName: id}, nil
+	})})
+	results := ResultsForStore("rustore", []model.App{{PackageName: "com.Test"}})
+	service.Enrich(context.Background(), results)
+	want := StoreRef{Store: "apkpure", PackageName: "com.Test", Status: "ok"}
+	if len(results[0].Stores) != 3 || results[0].Stores[2] != want {
+		t.Fatalf("missing APKPure availability: %+v", results)
+	}
+}

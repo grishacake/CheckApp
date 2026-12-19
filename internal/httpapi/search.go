@@ -58,7 +58,7 @@ type searchResponse struct {
 	Sources []app.SearchSource `json:"sources,omitempty"`
 }
 
-// Search — GET /api/search?q=google chrome: до 5 карточек в порядке выдачи Google Play.
+// Search — GET /api/search?q=google chrome: до 5 карточек каждого выбранного магазина.
 // Если q — ссылка на карточку поддерживаемого магазина, возвращает эту одну карточку.
 func (h *SearchHandler) Search(w http.ResponseWriter, r *http.Request) {
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -213,13 +213,13 @@ func searchStores(r *http.Request) ([]string, error) {
 		return []string{"google_play"}, nil
 	}
 	if len(values) != 1 || values[0] == "" {
-		return nil, errors.New("Укажите stores=google_play, rustore или google_play,rustore")
+		return nil, errors.New("Укажите один или несколько магазинов через запятую (google_play, rustore, apkpure)")
 	}
 	stores := strings.Split(values[0], ",")
 	seen := make(map[string]bool)
 	for i, store := range stores {
 		store = strings.TrimSpace(store)
-		if (store != "google_play" && store != "rustore") || seen[store] {
+		if !app.ValidSearchStore(store) || seen[store] {
 			return nil, errors.New("Некорректный фильтр stores")
 		}
 		seen[store] = true

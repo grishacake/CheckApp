@@ -19,6 +19,14 @@ type Client struct {
 
 var _ app.Provider = Client{}
 
+// Each request sets its own redirect policy without mutating the shared client.
+func (c Client) httpClient() http.Client {
+	if c.HTTP != nil {
+		return *c.HTTP
+	}
+	return http.Client{Timeout: 10 * time.Second}
+}
+
 func (c Client) GetApp(ctx context.Context, packageName string) (model.App, error) {
 	if !app.ValidPackageName(packageName) {
 		return model.App{}, fmt.Errorf("invalid package name")
@@ -27,10 +35,7 @@ func (c Client) GetApp(ctx context.Context, packageName string) (model.App, erro
 	if err != nil {
 		return model.App{}, err
 	}
-	client := http.Client{Timeout: 10 * time.Second}
-	if c.HTTP != nil {
-		client = *c.HTTP
-	}
+	client := c.httpClient()
 	checkRedirect := client.CheckRedirect
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
 		link, ok := applink.Parse(next.URL.String())
