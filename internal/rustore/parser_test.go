@@ -184,3 +184,29 @@ func TestParseUnavailableSavedPage(t *testing.T) {
 		})
 	}
 }
+
+func TestParseHiddenCardWithInStockOffer(t *testing.T) {
+	const id = "com.playrix.homescapes"
+	data, err := os.ReadFile("testdata/" + id + ".html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(data)
+	for _, tc := range []struct {
+		name, page string
+		want       error
+	}{
+		{"hidden app", page, app.ErrNotFound},
+		{"missing button", strings.Replace(page, "HiddenAppRequestBtn", "OtherButton", 1), rustore.ErrInvalidPage},
+		{"missing notice", strings.Replace(page, "appUnavailableText", "otherText", 1), rustore.ErrInvalidPage},
+		{"unrelated notice", strings.Replace(page, "main-info", "similar-apps", 1), rustore.ErrInvalidPage},
+		{"other package", strings.ReplaceAll(page, id, "com.example.other"), rustore.ErrInvalidPage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			card, err := rustore.Parse(strings.NewReader(tc.page), id)
+			if !errors.Is(err, tc.want) || card != (model.App{}) {
+				t.Fatalf("card=%+v err=%v, want %v", card, err, tc.want)
+			}
+		})
+	}
+}

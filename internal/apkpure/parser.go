@@ -23,6 +23,7 @@ const maxPageSize = 8 << 20
 
 type mobileApplication struct {
 	Type      string `json:"@type"`
+	URL       string `json:"url"`
 	Name      string `json:"name"`
 	Category  string `json:"applicationSubCategory"`
 	AgeRating string `json:"contentRating"`
@@ -65,7 +66,7 @@ func Parse(r io.Reader, packageName string) (model.App, error) {
 	if name == "" {
 		return model.App{}, fmt.Errorf("%w: application name missing", ErrInvalidPage)
 	}
-	details, err := findApplication(doc, name)
+	details, err := findApplication(doc, storeURL, name)
 	if err != nil {
 		return model.App{}, err
 	}
@@ -98,7 +99,7 @@ func Parse(r io.Reader, packageName string) (model.App, error) {
 	return card, nil
 }
 
-func findApplication(doc *goquery.Document, name string) (mobileApplication, error) {
+func findApplication(doc *goquery.Document, storeURL, name string) (mobileApplication, error) {
 	var application mobileApplication
 	for _, script := range doc.Find(`script[type="application/ld+json"]`).EachIter() {
 		raw := strings.TrimSpace(script.Text())
@@ -117,7 +118,16 @@ func findApplication(doc *goquery.Document, name string) (mobileApplication, err
 		}
 		for _, node := range nodes {
 			var entry mobileApplication
-			if json.Unmarshal(node, &entry) != nil || entry.Type != "MobileApplication" || strings.TrimSpace(entry.Name) != name {
+			if json.Unmarshal(node, &entry) != nil || entry.Type != "MobileApplication" || strings.TrimSpace(entry.Name) == "" {
+				continue
+			}
+			// JSON-LD may use a shorter title than the visible heading.
+			// Older cards have no URL, so keep the exact name check for them.
+			if entry.URL != "" {
+				if entry.URL != storeURL {
+					continue
+				}
+			} else if strings.TrimSpace(entry.Name) != name {
 				continue
 			}
 			if application.Name != "" {

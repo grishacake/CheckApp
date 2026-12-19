@@ -86,7 +86,8 @@ func Parse(r io.Reader, packageName string) (model.App, error) {
 	if err != nil {
 		return model.App{}, err
 	}
-	heading := normalizeText(doc.Find("h1").First().Text())
+	title := doc.Find("h1").First()
+	heading := normalizeText(title.Text())
 	var details *schemaNode
 	for i := range nodes {
 		node := &nodes[i]
@@ -103,6 +104,13 @@ func Parse(r io.Reader, packageName string) (model.App, error) {
 	}
 	if details == nil || heading == "" {
 		return model.App{}, fmt.Errorf("%w: application data missing", ErrInvalidPage)
+	}
+	// A hidden app can still have an InStock offer and historical ratings.
+	// Require both visible markers in the current app's header, not recommendations.
+	header := title.Closest(`[data-testid="app-view"] [data-testid="main-info"]`)
+	if header.Find(`[data-testid="appUnavailableText"]`).Length() > 0 &&
+		header.Find(`[data-testid="HiddenAppRequestBtn"]`).Length() > 0 {
+		return model.App{}, fmt.Errorf("%w: hidden RuStore app %s", app.ErrNotFound, packageName)
 	}
 	var offer struct {
 		Availability string `json:"availability"`
