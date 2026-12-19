@@ -184,3 +184,50 @@ func TestParseUnavailableSavedPage(t *testing.T) {
 		})
 	}
 }
+
+func TestParseHiddenCardWithInStockOffer(t *testing.T) {
+	const id = "com.playrix.homescapes"
+	data, err := os.ReadFile("testdata/" + id + ".html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(data)
+	for _, tc := range []struct {
+		name, page string
+		want       error
+	}{
+		{"hidden app", page, app.ErrNotFound},
+		{"missing button", strings.Replace(page, "HiddenAppRequestBtn", "OtherButton", 1), rustore.ErrInvalidPage},
+		{"missing notice", strings.Replace(page, "appUnavailableText", "otherText", 1), rustore.ErrInvalidPage},
+		{"unrelated notice", strings.Replace(page, `data-testid="main-info"`, `data-testid="similar-apps"`, 1), rustore.ErrInvalidPage},
+		{"other package", strings.ReplaceAll(page, id, "com.example.other"), rustore.ErrInvalidPage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			card, err := rustore.Parse(strings.NewReader(tc.page), id)
+			if !errors.Is(err, tc.want) || card != (model.App{}) {
+				t.Fatalf("card=%+v err=%v, want %v", card, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseVisibleNoRatingsOverridesJSONLD(t *testing.T) {
+	const id = "com.rollingpanda.dreamhomescapes.decorationgame"
+	data, err := os.ReadFile("testdata/dream-homescapes.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := rustore.Parse(bytes.NewReader(data), id)
+	if err != nil || card.Rating != 0 || card.PackageName != id || card.Developer != "Rolling Panda Arts" {
+		t.Fatalf("card=%+v err=%v", card, err)
+	}
+	for _, invalid := range []string{
+		strings.Replace(string(data), "Нет оценок", "3 оценки", 1),
+		strings.Replace(string(data), `data-testid="main-info"`, `data-testid="similar-apps"`, 1),
+		strings.Replace(string(data), ">0,0<", ">4,5<", 1),
+	} {
+		if _, err := rustore.Parse(strings.NewReader(invalid), id); !errors.Is(err, rustore.ErrInvalidPage) {
+			t.Fatalf("expected invalid rating markup, got %v", err)
+		}
+	}
+}

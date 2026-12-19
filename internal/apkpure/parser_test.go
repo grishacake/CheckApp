@@ -51,6 +51,54 @@ func TestParseSavedCards(t *testing.T) {
 	}
 }
 
+func TestParseAPKPureShortMetadataName(t *testing.T) {
+	for _, tc := range []struct {
+		id, name, developer, category string
+		rating                        float64
+	}{
+		{"ru.kupibilet", "Kupibilet — cheap flights", "IDDQD TRAVEL FZCO", "Travel & Local", 5},
+		{"org.mozilla.firefox", "Firefox Fast & Private Browser", "Mozilla", "Communication", 4.5},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			page, err := os.ReadFile("testdata/" + tc.id + ".html")
+			if err != nil {
+				t.Fatal(err)
+			}
+			card, err := Parse(bytes.NewReader(page), tc.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if card.Name != tc.name || card.Developer != tc.developer || card.Category != tc.category ||
+				card.Rating != tc.rating || card.StoreURL != "https://apkpure.net/p/"+tc.id {
+				t.Fatalf("unexpected card: %+v", card)
+			}
+		})
+	}
+}
+
+func TestParseAPKPureRejectsUnrelatedMetadata(t *testing.T) {
+	const id = "org.mozilla.firefox"
+	data, err := os.ReadFile("testdata/" + id + ".html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(data)
+	const link = `"url": "https://apkpure.net/p/org.mozilla.firefox",`
+	const duplicate = `<script type="application/ld+json">{"@type":"MobileApplication","name":"Firefox","url":"https://apkpure.net/p/org.mozilla.firefox"}</script>`
+	for name, input := range map[string]string{
+		"short name without URL": strings.Replace(page, link, "", 1),
+		"other URL even with matching name": strings.Replace(strings.Replace(page, link,
+			`"url": "https://apkpure.net/p/com.example.other",`, 1), "Firefox Fast &amp; Private Browser", "Firefox", 1),
+		"duplicate metadata": page + duplicate,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Parse(strings.NewReader(input), id); !errors.Is(err, ErrInvalidPage) {
+				t.Fatalf("expected invalid page, got %v", err)
+			}
+		})
+	}
+}
+
 func TestParseRejectsInvalidPage(t *testing.T) {
 	for _, tc := range []struct {
 		name string

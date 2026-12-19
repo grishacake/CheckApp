@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -59,6 +60,7 @@ func (c Client) Search(ctx context.Context, query string, limit int) ([]model.Ap
 		return nil, errors.New("invalid RuStore search response")
 	}
 	cards := make([]model.App, 0, limit)
+	var parseErr error
 	seen := make(map[string]bool)
 	items := *result.Body.Content
 	if len(items) > limit {
@@ -77,6 +79,12 @@ func (c Client) Search(ctx context.Context, query string, limit int) ([]model.Ap
 		if errors.Is(err, app.ErrNotFound) {
 			continue
 		}
+		if errors.Is(err, ErrInvalidPage) && ctx.Err() == nil {
+			// A malformed card does not invalidate later search results.
+			log.Printf("RuStore search: skip card %q: %v", id, err)
+			parseErr = err
+			continue
+		}
 		if err != nil {
 			if len(cards) > 0 {
 				break
@@ -87,6 +95,9 @@ func (c Client) Search(ctx context.Context, query string, limit int) ([]model.Ap
 	}
 	if len(items) > 0 && len(seen) == 0 {
 		return nil, errors.New("RuStore search contains no valid package names")
+	}
+	if len(cards) == 0 && parseErr != nil {
+		return nil, parseErr
 	}
 	return cards, nil
 }

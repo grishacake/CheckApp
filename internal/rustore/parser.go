@@ -86,7 +86,8 @@ func Parse(r io.Reader, packageName string) (model.App, error) {
 	if err != nil {
 		return model.App{}, err
 	}
-	heading := normalizeText(doc.Find("h1").First().Text())
+	title := doc.Find("h1").First()
+	heading := normalizeText(title.Text())
 	var details *schemaNode
 	for i := range nodes {
 		node := &nodes[i]
@@ -103,6 +104,13 @@ func Parse(r io.Reader, packageName string) (model.App, error) {
 	}
 	if details == nil || heading == "" {
 		return model.App{}, fmt.Errorf("%w: application data missing", ErrInvalidPage)
+	}
+	// A hidden app can still have an InStock offer and historical ratings.
+	// Require both visible markers in the current app's header, not recommendations.
+	header := title.Closest(`[data-testid="app-view"] [data-testid="main-info"]`)
+	if header.Find(`[data-testid="appUnavailableText"]`).Length() > 0 &&
+		header.Find(`[data-testid="HiddenAppRequestBtn"]`).Length() > 0 {
+		return model.App{}, fmt.Errorf("%w: hidden RuStore app %s", app.ErrNotFound, packageName)
 	}
 	var offer struct {
 		Availability string `json:"availability"`
@@ -304,6 +312,16 @@ func readRating(doc *goquery.Document, name string, metadata *schemaRating) (flo
 	})
 	if orphaned.Length() > 0 {
 		return 0, fmt.Errorf("%w: rating data outside aggregateRating", ErrInvalidPage)
+	}
+	if groups.Length() == 0 && metadata != nil {
+		// RuStore sometimes keeps a few ratings in JSON-LD while explicitly
+		// showing no public score. Missing markup alone is not a zero rating.
+		header := scope.Find("h1").First().Closest(`[data-testid="main-info"]`)
+		for _, row := range header.Find("li").EachIter() {
+			if normalizeText(row.Text()) == "Рейтинг: 0,0 (Нет оценок)" {
+				return 0, nil
+			}
+		}
 	}
 	value := scope.Find(`[itemprop~="aggregateRating"] [itemprop~="ratingValue"]`).FilterFunction(func(_ int, s *goquery.Selection) bool {
 		aggregate := s.Closest(`[itemprop~="aggregateRating"][itemscope]`)
