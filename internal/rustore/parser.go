@@ -313,6 +313,16 @@ func readRating(doc *goquery.Document, name string, metadata *schemaRating) (flo
 	if orphaned.Length() > 0 {
 		return 0, fmt.Errorf("%w: rating data outside aggregateRating", ErrInvalidPage)
 	}
+	if groups.Length() == 0 && metadata != nil {
+		// RuStore sometimes keeps a few ratings in JSON-LD while explicitly
+		// showing no public score. Missing markup alone is not a zero rating.
+		header := scope.Find("h1").First().Closest(`[data-testid="main-info"]`)
+		for _, row := range header.Find("li").EachIter() {
+			if normalizeText(row.Text()) == "Рейтинг: 0,0 (Нет оценок)" {
+				return 0, nil
+			}
+		}
+	}
 	value := scope.Find(`[itemprop~="aggregateRating"] [itemprop~="ratingValue"]`).FilterFunction(func(_ int, s *goquery.Selection) bool {
 		aggregate := s.Closest(`[itemprop~="aggregateRating"][itemscope]`)
 		owner := aggregate.ParentsFiltered(`[itemscope]`).First()

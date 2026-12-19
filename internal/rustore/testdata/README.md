@@ -23,3 +23,7 @@
 19 декабря 2026 сохранена сокращённая [карточка Homescapes](https://www.rustore.ru/catalog/app/com.playrix.homescapes).
 RuStore показывает сообщение о недоступности и кнопку «Узнать о появлении» в шапке.
 В JSON-LD остались старые оценки и предложение InStock. Ожидаем `app.ErrNotFound`.
+
+В сокращённой [карточке Dream Homescapes](https://www.rustore.ru/catalog/app/com.rollingpanda.dreamhomescapes.decorationgame)
+от 19 декабря 2026 года шапка явно показывает «Нет оценок», хотя в JSON-LD указан рейтинг 3,6.
+Для карточки используем видимое значение 0.

@@ -66,6 +66,29 @@ func TestSearchSkipsHiddenAppWithHistoricalRating(t *testing.T) {
 	}
 }
 
+func TestSearchKeepsValidCardsAfterMalformedResult(t *testing.T) {
+	const response = `{"code":"OK","body":{"content":[{"packageName":"com.example.broken"},{"packageName":"org.telegram.messenger.web"}]}}`
+	for _, valid := range []bool{false, true} {
+		client := rustore.Client{HTTP: &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+			body := "<html>incomplete</html>"
+			if r.URL.Host == "backapi.rustore.ru" {
+				body = response
+			} else if valid && r.URL.Path == "/catalog/app/org.telegram.messenger.web" {
+				body = string(savedPage(t, "org.telegram.messenger.web"))
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}}
+		cards, err := client.Search(context.Background(), "telegram", 5)
+		if !valid {
+			if !errors.Is(err, rustore.ErrInvalidPage) || len(cards) != 0 {
+				t.Fatalf("all invalid: cards=%+v err=%v", cards, err)
+			}
+		} else if err != nil || len(cards) != 1 || cards[0].PackageName != "org.telegram.messenger.web" {
+			t.Fatalf("partial results: cards=%+v err=%v", cards, err)
+		}
+	}
+}
+
 func TestSearchRejectsUpstreamErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
