@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -74,7 +75,7 @@ func TestCatalogFreshCacheSkipsProviderAndSave(t *testing.T) {
 	})
 	catalog := NewCatalog(provider, nil, repo, "google_play", time.Hour)
 	got, err := catalog.GetApp(context.Background(), card.PackageName)
-	if err != nil || got != card {
+	if err != nil || !reflect.DeepEqual(got, card) {
 		t.Fatalf("cached result changed: %v", err)
 	}
 }
@@ -90,7 +91,7 @@ func TestCatalogCacheReadFailureDoesNotContactProvider(t *testing.T) {
 	})
 	catalog := NewCatalog(provider, nil, repo, "google_play", time.Hour)
 	got, err := catalog.GetApp(context.Background(), "com.example.app")
-	if got != (model.App{}) || !errors.Is(err, ErrCacheRead) || !errors.Is(err, storageErr) {
+	if !reflect.DeepEqual(got, model.App{}) || !errors.Is(err, ErrCacheRead) || !errors.Is(err, storageErr) {
 		t.Fatalf("cache error was lost: %v", err)
 	}
 }
@@ -105,7 +106,7 @@ func TestCatalogDisabledCacheStillSaves(t *testing.T) {
 		},
 		save: func(_ context.Context, _ string, cards []model.App) error {
 			saves++
-			if len(cards) != 1 || cards[0] != card {
+			if len(cards) != 1 || !reflect.DeepEqual(cards[0], card) {
 				t.Fatal("wrong parsed card saved")
 			}
 			return nil
@@ -114,7 +115,7 @@ func TestCatalogDisabledCacheStillSaves(t *testing.T) {
 	source := catalogSource{card: card}
 	catalog := NewCatalog(source, source, repo, "google_play", 0)
 	got, err := catalog.GetApp(context.Background(), card.PackageName)
-	if err != nil || got != card || saves != 1 {
+	if err != nil || !reflect.DeepEqual(got, card) || saves != 1 {
 		t.Fatalf("disabled cache prevented normal parsing and saving: %v", err)
 	}
 }
@@ -132,7 +133,7 @@ func TestCatalogSearchDoesNotUseCardCache(t *testing.T) {
 	}
 	catalog := NewCatalog(source, source, repo, "google_play", time.Hour)
 	cards, err := catalog.Search(context.Background(), "example", 5)
-	if err != nil || len(cards) != 1 || cards[0] != card || saves != 1 {
+	if err != nil || len(cards) != 1 || !reflect.DeepEqual(cards[0], card) || saves != 1 {
 		t.Fatalf("text search stopped parsing and saving: %v", err)
 	}
 }
@@ -160,7 +161,7 @@ func TestCatalogMissRefreshesThenServesCache(t *testing.T) {
 	})
 	catalog := NewCatalog(provider, nil, repo, "google_play", time.Hour)
 	for i := 0; i < 2; i++ {
-		if got, err := catalog.GetApp(context.Background(), card.PackageName); err != nil || got != card {
+		if got, err := catalog.GetApp(context.Background(), card.PackageName); err != nil || !reflect.DeepEqual(got, card) {
 			t.Fatalf("request %d: %v", i, err)
 		}
 	}
@@ -201,7 +202,7 @@ func TestCatalogSearchLocalHitSkipsProviderAndSave(t *testing.T) {
 	if err != nil {
 		t.Fatalf("search failed: %v", err)
 	}
-	if len(results) != 1 || results[0] != localCard {
+	if len(results) != 1 || !reflect.DeepEqual(results[0], localCard) {
 		t.Fatalf("wanted localCard, got %#v", results)
 	}
 }
@@ -217,7 +218,7 @@ func TestCatalogSearchLocalMissFallsBackToProvider(t *testing.T) {
 			return nil, nil // miss
 		},
 		save: func(_ context.Context, store string, cards []model.App) error {
-			if store != "google_play" || len(cards) != 1 || cards[0] != providerCard {
+			if store != "google_play" || len(cards) != 1 || !reflect.DeepEqual(cards[0], providerCard) {
 				t.Fatalf("unexpected save arguments: store=%s cards=%#v", store, cards)
 			}
 			saved = true
@@ -237,7 +238,7 @@ func TestCatalogSearchLocalMissFallsBackToProvider(t *testing.T) {
 	if !saved {
 		t.Fatal("expected provider results to be saved")
 	}
-	if len(results) != 1 || results[0] != providerCard {
+	if len(results) != 1 || !reflect.DeepEqual(results[0], providerCard) {
 		t.Fatalf("wanted providerCard, got %#v", results)
 	}
 }
@@ -276,7 +277,7 @@ func TestCatalogSearchDisabledSearchTTL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("search failed: %v", err)
 	}
-	if len(results) != 1 || results[0] != providerCard {
+	if len(results) != 1 || !reflect.DeepEqual(results[0], providerCard) {
 		t.Fatalf("wanted providerCard, got %#v", results)
 	}
 }

@@ -10,10 +10,12 @@ import (
 	"time"
 
 	"app-grabber-backend/internal/app"
+	"app-grabber-backend/internal/metadata"
 	"app-grabber-backend/internal/model"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/tidwall/gjson"
 )
 
 type AppRepository struct {
@@ -48,7 +50,11 @@ func (r *AppRepository) GetFresh(ctx context.Context, storeCode, packageName str
 	if err != nil {
 		return model.App{}, fmt.Errorf("read cached app: %w", err)
 	}
-	return decodeStoredApp(metadata, packageName)
+	card, err := decodeStoredApp(metadata, packageName)
+	if card.Legacy {
+		return model.App{}, app.ErrNotFound
+	}
+	return card, err
 }
 
 // Only records scraped within the maxAge interval are considered.
@@ -65,6 +71,7 @@ func (r *AppRepository) SearchByText(ctx context.Context, storeCode, query strin
 		FROM public.store_apps sa
 		JOIN public.stores s ON s.id = sa.store_id
 		WHERE s.code = $1 AND s.is_active = TRUE
+		  AND sa.metadata ? 'screenshots'
 		  AND (sa.search_vector @@ plainto_tsquery('russian', $2) OR sa.search_vector @@ plainto_tsquery('simple', $2)
 		       OR strpos(lower(sa.store_app_id), lower($2)) > 0)
 		  AND sa.scraped_at > NOW() - make_interval(secs => $3::double precision)
@@ -97,13 +104,18 @@ func (r *AppRepository) SearchByText(ctx context.Context, storeCode, query strin
 	return results, nil
 }
 
-func decodeStoredApp(metadata []byte, packageName string) (model.App, error) {
+func decodeStoredApp(data []byte, packageName string) (model.App, error) {
 	var card model.App
-	if err := json.Unmarshal(metadata, &card); err != nil {
+	if err := json.Unmarshal(data, &card); err != nil {
 		return model.App{}, fmt.Errorf("decode cached app: %w", err)
 	}
 	if card.PackageName != packageName || strings.TrimSpace(card.Name) == "" {
 		return model.App{}, errors.New("cached app metadata is incomplete or has a different package name")
+	}
+	// New cards always include this key, even if the store returned no images.
+	if !gjson.GetBytes(data, "screenshots").Exists() {
+		card.Legacy = true
+		metadata.NormalizeLabels(&card)
 	}
 	return card, nil
 }

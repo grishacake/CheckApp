@@ -60,7 +60,11 @@ func TestGetAppSuccess(t *testing.T) {
 		if _, ok := ctx.Deadline(); !ok {
 			t.Error("provider received no deadline")
 		}
-		return exampleApp(), nil
+		card := exampleApp()
+		card.Screenshots = []string{"https://example.com/shot.png"}
+		card.RatingsCount = new(int64)
+		card.Downloads = &model.Downloads{Value: 10000000, Precision: model.AtLeast}
+		return card, nil
 	}), time.Second)
 
 	w := httptest.NewRecorder()
@@ -72,14 +76,26 @@ func TestGetAppSuccess(t *testing.T) {
 		t.Fatal("response is not JSON with UTF-8")
 	}
 	want := map[string]any{
-		"package_name": "com.uchi.app",
-		"store_url":    "https://play.google.com/store/apps/details?id=com.uchi.app&hl=ru",
-		"name":         "Учи.ру",
-		"developer":    "ООО \"Учи.ру\"",
-		"icon_url":     "https://example.com/icon.png",
-		"category":     "Образование",
-		"rating":       4.2,
-		"age_rating":   "3+",
+		"package_name":        "com.uchi.app",
+		"store_url":           "https://play.google.com/store/apps/details?id=com.uchi.app&hl=ru",
+		"name":                "Учи.ру",
+		"developer":           "ООО \"Учи.ру\"",
+		"icon_url":            "https://example.com/icon.png",
+		"category":            "Образование",
+		"rating":              4.2,
+		"age_rating":          "3+",
+		"screenshots":         []any{"https://example.com/shot.png"},
+		"developer_email":     nil,
+		"updated_at":          nil,
+		"version":             nil,
+		"size_bytes":          nil,
+		"size_precision":      nil,
+		"ratings_count":       float64(0),
+		"downloads":           map[string]any{"value": float64(10000000), "precision": "at_least"},
+		"category_id":         nil,
+		"category_original":   nil,
+		"age_group":           nil,
+		"age_rating_original": nil,
 	}
 	var got map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {

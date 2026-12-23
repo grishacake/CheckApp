@@ -40,7 +40,7 @@ func (s *Service) lookupWithin(ctx, network context.Context, store, id string, p
 		return Result{}, err
 	}
 	age := time.Since(at)
-	if hit && age >= 0 && age < s.TTL {
+	if hit && !cached.Legacy && age >= 0 && age < s.TTL {
 		return Result{Status: "ok", App: &cached, FetchedAt: &at}, nil
 	}
 	remote, cancel := context.WithTimeout(network, s.StoreTimeout)

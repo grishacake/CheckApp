@@ -27,8 +27,16 @@ func TestParseAPKPureNetPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if card.Name != "Telegram" || card.Developer != "Telegram FZ-LLC" || card.Category != "Communication" || card.Rating != 4.2 || card.IconURL == "" {
+	if card.Name != "Telegram" || card.Developer != "Telegram FZ-LLC" || card.Category != "Связь" || card.Rating != 4.2 || card.IconURL == "" {
 		t.Fatalf("unexpected page data: %+v", card)
+	}
+	if len(card.Screenshots) != 1 || !strings.Contains(card.Screenshots[0], "screen-1.jpg") ||
+		card.Version == nil || *card.Version != "13.4.5" || card.UpdatedAt == nil || *card.UpdatedAt != "2026-12-07" ||
+		card.SizeBytes == nil || *card.SizeBytes != 56308531 || card.SizePrecision == nil || *card.SizePrecision != "approximate" ||
+		card.Downloads == nil || card.Downloads.Value != 32000000 || card.Downloads.Precision != "approximate" ||
+		card.RatingsCount == nil || *card.RatingsCount != 2170 || card.DeveloperEmail != nil ||
+		card.AgeRating != "Mature 17+" || card.AgeGroup == nil || *card.AgeGroup != "mature" {
+		t.Fatalf("unexpected .net metadata: %+v", card.Metadata)
 	}
 }
 

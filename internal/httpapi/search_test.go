@@ -47,7 +47,10 @@ func TestSearchSuccess(t *testing.T) {
 	var gotLimit int
 	rec := doSearch(t, func(_ context.Context, q string, limit int) ([]model.App, error) {
 		gotQuery, gotLimit = q, limit
-		return []model.App{exampleApp()}, nil
+		card := exampleApp()
+		card.Screenshots = []string{"https://example.org/screen.png"}
+		card.Downloads = &model.Downloads{Value: 1000, Precision: model.AtLeast}
+		return []model.App{card}, nil
 	}, "q="+url.QueryEscape("  учи ру  "))
 
 	if rec.Code != http.StatusOK {
@@ -60,14 +63,20 @@ func TestSearchSuccess(t *testing.T) {
 		t.Errorf("limit = %d, want 5", gotLimit)
 	}
 	var body struct {
-		Query   string      `json:"query"`
-		Results []model.App `json:"results"`
+		Query   string             `json:"query"`
+		Results []app.SearchResult `json:"results"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
 	if body.Query != "учи ру" || len(body.Results) != 1 || body.Results[0].PackageName != "com.uchi.app" {
-		t.Errorf("body = %+v", body)
+		t.Fatalf("body = %+v", body)
+	}
+	card := body.Results[0]
+	if len(card.Screenshots) != 1 || card.Screenshots[0] != "https://example.org/screen.png" ||
+		card.Downloads == nil || card.Downloads.Value != 1000 || card.Downloads.Precision != model.AtLeast ||
+		len(card.Stores) == 0 || card.Stores[0].Store != "google_play" {
+		t.Fatalf("search metadata or stores lost: %+v", card)
 	}
 }
 

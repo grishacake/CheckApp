@@ -284,7 +284,24 @@
                   "icon_url": "https://play-lh.googleusercontent.com/example-icon",
                   "category": "Образование",
                   "rating": 4.2,
-                  "age_rating": "3+"
+                  "age_rating": "3+",
+                  "screenshots": [
+                    "https://play-lh.googleusercontent.com/example-screenshot"
+                  ],
+                  "developer_email": "support.mobile@uchi.ru",
+                  "updated_at": "2026-10-02",
+                  "version": "1.102",
+                  "size_bytes": null,
+                  "size_precision": null,
+                  "ratings_count": 95598,
+                  "downloads": {
+                    "value": 10000000,
+                    "precision": "at_least"
+                  },
+                  "category_id": "education",
+                  "category_original": "Образование",
+                  "age_group": "family",
+                  "age_rating_original": "3+"
                 }
               }
             }
@@ -1070,7 +1087,24 @@
                   "icon_url": "https://play-lh.googleusercontent.com/example-icon",
                   "category": "Образование",
                   "rating": 4.2,
-                  "age_rating": "3+"
+                  "age_rating": "3+",
+                  "screenshots": [
+                    "https://play-lh.googleusercontent.com/example-screenshot"
+                  ],
+                  "developer_email": "support.mobile@uchi.ru",
+                  "updated_at": "2026-10-02",
+                  "version": "1.102",
+                  "size_bytes": null,
+                  "size_precision": null,
+                  "ratings_count": 95598,
+                  "downloads": {
+                    "value": 10000000,
+                    "precision": "at_least"
+                  },
+                  "category_id": "education",
+                  "category_original": "Образование",
+                  "age_group": "family",
+                  "age_rating_original": "3+"
                 }
               }
             }
@@ -1924,7 +1958,19 @@
           "icon_url",
           "category",
           "rating",
-          "age_rating"
+          "age_rating",
+          "screenshots",
+          "developer_email",
+          "updated_at",
+          "version",
+          "size_bytes",
+          "size_precision",
+          "ratings_count",
+          "downloads",
+          "category_id",
+          "category_original",
+          "age_group",
+          "age_rating_original"
         ],
         "properties": {
           "package_name": {
@@ -1954,7 +2000,7 @@
           },
           "category": {
             "type": "string",
-            "description": "Категория приложения",
+            "description": "Общая русская подпись для известных категорий. Для остальных сохраняется подпись магазина.",
             "example": "Образование"
           },
           "rating": {
@@ -1967,8 +2013,116 @@
           },
           "age_rating": {
             "type": "string",
-            "description": "Возрастная метка исходного магазина, например 0+, 3+, 12+.",
+            "description": "Возрастная метка для показа. В Google Play из меток с числом выделяется возраст, например 13+.",
             "example": "3+"
+          },
+          "screenshots": {
+            "type": "array",
+            "nullable": true,
+            "description": "Ссылки на скриншоты в порядке магазина, без повторов.",
+            "items": {
+              "type": "string",
+              "format": "uri",
+              "pattern": "^https://"
+            },
+            "uniqueItems": true
+          },
+          "developer_email": {
+            "type": "string",
+            "nullable": true,
+            "description": "Публичная почта поддержки или разработчика.",
+            "format": "email"
+          },
+          "updated_at": {
+            "type": "string",
+            "nullable": true,
+            "description": "Дата последнего обновления или публикации текущей версии в магазине. Для временных меток используется UTC.",
+            "format": "date"
+          },
+          "version": {
+            "type": "string",
+            "nullable": true,
+            "description": "Версия приложения в формате магазина. Может зависеть от устройства."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Размер сборки в байтах, если магазин публикует единый размер.",
+            "format": "int64",
+            "minimum": 0
+          },
+          "size_precision": {
+            "type": "string",
+            "nullable": true,
+            "description": "Точность размера. Для округлённых значений используется 1024 байта в КБ.",
+            "enum": [
+              "exact",
+              "approximate",
+              null
+            ]
+          },
+          "ratings_count": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Количество оценок приложения, включая оценки без текста отзыва.",
+            "format": "int64",
+            "minimum": 0
+          },
+          "downloads": {
+            "type": "object",
+            "nullable": true,
+            "description": "Загрузки или установки по данным магазина. precision показывает точность или направление границы.",
+            "additionalProperties": false,
+            "required": [
+              "value",
+              "precision"
+            ],
+            "properties": {
+              "value": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "precision": {
+                "type": "string",
+                "enum": [
+                  "exact",
+                  "at_least",
+                  "at_most",
+                  "approximate"
+                ],
+                "description": "Точное значение, нижняя граница, верхняя граница или приблизительное значение соответственно."
+              }
+            }
+          },
+          "category_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "Общий идентификатор для сравнения известных категорий.",
+            "example": "travel_and_local"
+          },
+          "category_original": {
+            "type": "string",
+            "nullable": true,
+            "description": "Подпись категории в магазине.",
+            "example": "Travel & Local"
+          },
+          "age_group": {
+            "type": "string",
+            "nullable": true,
+            "description": "Укрупнённая аудитория для сравнения. Исходные возрастные ограничения могут различаться.",
+            "enum": [
+              "family",
+              "teen",
+              "mature",
+              null
+            ]
+          },
+          "age_rating_original": {
+            "type": "string",
+            "nullable": true,
+            "description": "Возрастная метка до обработки.",
+            "example": "T (13+)"
           }
         },
         "example": {
@@ -1979,7 +2133,24 @@
           "icon_url": "https://play-lh.googleusercontent.com/example-icon",
           "category": "Образование",
           "rating": 4.2,
-          "age_rating": "3+"
+          "age_rating": "3+",
+          "screenshots": [
+            "https://play-lh.googleusercontent.com/example-screenshot"
+          ],
+          "developer_email": "support.mobile@uchi.ru",
+          "updated_at": "2026-10-02",
+          "version": "1.102",
+          "size_bytes": null,
+          "size_precision": null,
+          "ratings_count": 95598,
+          "downloads": {
+            "value": 10000000,
+            "precision": "at_least"
+          },
+          "category_id": "education",
+          "category_original": "Образование",
+          "age_group": "family",
+          "age_rating_original": "3+"
         }
       },
       "Error": {
@@ -2135,6 +2306,18 @@
               "category": "Связь",
               "rating": 4.1,
               "age_rating": "3+",
+              "screenshots": null,
+              "developer_email": null,
+              "updated_at": null,
+              "version": null,
+              "size_bytes": null,
+              "size_precision": null,
+              "ratings_count": null,
+              "downloads": null,
+              "category_id": "communication",
+              "category_original": "Связь",
+              "age_group": "family",
+              "age_rating_original": "3+",
               "stores": [
                 {
                   "store": "google_play",
@@ -2313,6 +2496,18 @@
           "category",
           "rating",
           "age_rating",
+          "screenshots",
+          "developer_email",
+          "updated_at",
+          "version",
+          "size_bytes",
+          "size_precision",
+          "ratings_count",
+          "downloads",
+          "category_id",
+          "category_original",
+          "age_group",
+          "age_rating_original",
           "stores"
         ],
         "properties": {
@@ -2339,6 +2534,42 @@
           },
           "age_rating": {
             "$ref": "#/components/schemas/App/properties/age_rating"
+          },
+          "screenshots": {
+            "$ref": "#/components/schemas/App/properties/screenshots"
+          },
+          "developer_email": {
+            "$ref": "#/components/schemas/App/properties/developer_email"
+          },
+          "updated_at": {
+            "$ref": "#/components/schemas/App/properties/updated_at"
+          },
+          "version": {
+            "$ref": "#/components/schemas/App/properties/version"
+          },
+          "size_bytes": {
+            "$ref": "#/components/schemas/App/properties/size_bytes"
+          },
+          "size_precision": {
+            "$ref": "#/components/schemas/App/properties/size_precision"
+          },
+          "ratings_count": {
+            "$ref": "#/components/schemas/App/properties/ratings_count"
+          },
+          "downloads": {
+            "$ref": "#/components/schemas/App/properties/downloads"
+          },
+          "category_id": {
+            "$ref": "#/components/schemas/App/properties/category_id"
+          },
+          "category_original": {
+            "$ref": "#/components/schemas/App/properties/category_original"
+          },
+          "age_group": {
+            "$ref": "#/components/schemas/App/properties/age_group"
+          },
+          "age_rating_original": {
+            "$ref": "#/components/schemas/App/properties/age_rating_original"
           },
           "stores": {
             "type": "array",
