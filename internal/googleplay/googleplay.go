@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"app-grabber-backend/internal/app"
+	"app-grabber-backend/internal/metadata"
 	"app-grabber-backend/internal/model"
 )
 
@@ -202,7 +203,8 @@ func isNotFound(err error) bool {
 }
 
 func toModel(id string, d details, language, country string) model.App {
-	return model.App{
+	card := model.App{
+		Metadata:    d.Metadata,
 		PackageName: id,
 		StoreURL:    storeURL(id, language, country),
 		Name:        d.Title,
@@ -212,6 +214,9 @@ func toModel(id string, d details, language, country string) model.App {
 		Rating:      math.Round(d.Score*10) / 10,
 		AgeRating:   normalizeAge(d.ContentRating),
 	}
+	card.AgeRatingOriginal = metadata.Text(d.ContentRating)
+	metadata.NormalizeLabels(&card)
+	return card
 }
 
 // storeURL — ссылка на карточку. gl добавляем, только если приложение нашлось не в RU:

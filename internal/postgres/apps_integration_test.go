@@ -81,16 +81,21 @@ func TestAppsIntegration(t *testing.T) {
 		StoreURL:  "https://play.google.com/store/apps/details?id=com.test.first",
 		Developer: "Developer's name", IconURL: "https://example.com/icon.png",
 		Category: "Education", Rating: 4.2, AgeRating: "3+",
+		Metadata: model.Metadata{
+			Screenshots:  []string{"https://cdn.example.org/shot.png"},
+			RatingsCount: new(int64),
+			Downloads:    &model.Downloads{Value: 1000, Precision: model.AtLeast},
+		},
 	}
 	repo := NewAppRepository(pool)
 	if err := repo.Save(ctx, storeCode, []model.App{card}); err != nil {
 		t.Fatal(err)
 	}
 	first := read(card.PackageName)
-	if first.card != card || first.name != card.Name || first.appID == "" || first.scraped.IsZero() {
+	if !reflect.DeepEqual(first.card, card) || first.name != card.Name || first.appID == "" || first.scraped.IsZero() {
 		t.Fatal("initial card was not persisted correctly")
 	}
-	if cached, err := repo.GetFresh(ctx, storeCode, card.PackageName, time.Hour); err != nil || cached != card {
+	if cached, err := repo.GetFresh(ctx, storeCode, card.PackageName, time.Hour); err != nil || !reflect.DeepEqual(cached, card) {
 		t.Fatalf("fresh cache lookup failed: %v", err)
 	}
 	if !read(card.PackageName).scraped.Equal(first.scraped) {
@@ -98,6 +103,26 @@ func TestAppsIntegration(t *testing.T) {
 	}
 	if _, err := repo.GetFresh(ctx, storeCode, "com.test.missing", time.Hour); !errors.Is(err, app.ErrNotFound) {
 		t.Fatalf("missing card: %v", err)
+	}
+	// Pre-metadata cards must refresh without losing the fallback or replacing IDs.
+	if _, err := pool.Exec(ctx, `UPDATE public.store_apps SET metadata = jsonb_build_object(
+		'package_name', store_app_id, 'name', 'Old card', 'category', 'Travel & Local', 'age_rating', 'Everyone')
+		WHERE id = $1`, first.id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.GetFresh(ctx, storeCode, card.PackageName, time.Hour); !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("legacy cache should refresh: %v", err)
+	}
+	if found, err := repo.SearchByText(ctx, storeCode, card.PackageName, 5, time.Hour); err != nil || len(found) != 0 {
+		t.Fatalf("legacy cache blocked provider search: %+v %v", found, err)
+	}
+	old, at, err := repo.Lookup(ctx, storeCode, card.PackageName)
+	if err != nil || !old.Legacy || !at.Equal(first.scraped) || old.Category != "Путешествия и места" ||
+		old.AgeGroup == nil || *old.AgeGroup != "family" || old.RatingsCount != nil {
+		t.Fatalf("legacy fallback was lost: %+v %v", old, err)
+	}
+	if err := repo.Save(ctx, storeCode, []model.App{card}); err != nil {
+		t.Fatal(err)
 	}
 	for _, timestamp := range []string{"NOW() - INTERVAL '25 hours'", "NOW() + INTERVAL '1 hour'"} {
 		if _, err := pool.Exec(ctx, `UPDATE public.store_apps SET scraped_at = `+timestamp+` WHERE id = $1`, first.id); err != nil {
@@ -113,7 +138,7 @@ func TestAppsIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	updated := read(card.PackageName)
-	if updated.id != first.id || updated.appID != first.appID || updated.card != card || updated.name != card.Name ||
+	if updated.id != first.id || updated.appID != first.appID || !reflect.DeepEqual(updated.card, card) || updated.name != card.Name ||
 		!updated.created.Equal(first.created) || !updated.scraped.After(first.scraped) || !updated.updated.After(first.updated) {
 		t.Fatal("update replaced IDs, lost metadata, or failed to refresh timestamps")
 	}
@@ -148,7 +173,7 @@ func TestAppsIntegration(t *testing.T) {
 			t.Fatalf("concurrent save failed: %v", err)
 		}
 	}
-	if got := read(third.PackageName); got.card != third || got.appID == first.appID {
+	if got := read(third.PackageName); !reflect.DeepEqual(got.card, third) || got.appID == first.appID {
 		t.Fatal("concurrent creation did not preserve an independent product")
 	}
 	// Failure on the second card must roll back the first card and its parent.
@@ -184,4 +209,53 @@ func TestAppsIntegration(t *testing.T) {
 	if _, err := repo.GetFresh(ctx, storeCode, card.PackageName, time.Hour); !errors.Is(err, app.ErrNotFound) {
 		t.Fatalf("inactive store served a cached card: %v", err)
 	}
+
+	// Re-activate store to verify full-text search.
+	if _, err := pool.Exec(ctx, `UPDATE public.stores SET is_active = TRUE WHERE id = $1`, storeID); err != nil {
+		t.Fatal(err)
+	}
+	ftsCard := model.App{
+		PackageName: "com.test.searchapp",
+		Name:        "Супер Мессенджер Pro",
+	}
+	if err := repo.Save(ctx, storeCode, []model.App{ftsCard}); err != nil {
+		t.Fatalf("save for FTS: %v", err)
+	}
+	// Test Russian stem match
+	foundRu, err := repo.SearchByText(ctx, storeCode, "мессенджеры", 5, time.Hour)
+	if err != nil {
+		t.Fatalf("search Russian stem: %v", err)
+	}
+	if len(foundRu) != 1 || foundRu[0].PackageName != ftsCard.PackageName {
+		t.Fatalf("expected to find ftsCard by Russian stem, got %#v", foundRu)
+	}
+	// Test English word match
+	foundEn, err := repo.SearchByText(ctx, storeCode, "Pro", 5, time.Hour)
+	if err != nil {
+		t.Fatalf("search English word: %v", err)
+	}
+	if len(foundEn) != 1 || foundEn[0].PackageName != ftsCard.PackageName {
+		t.Fatalf("expected to find ftsCard by English word, got %#v", foundEn)
+	}
+	// Expired search window must return nothing
+	foundExpired, err := repo.SearchByText(ctx, storeCode, "мессенджер", 5, time.Nanosecond)
+	if err != nil {
+		t.Fatalf("search expired: %v", err)
+	}
+	if len(foundExpired) != 0 {
+		t.Fatalf("expected 0 results for expired window, got %d", len(foundExpired))
+	}
+	for _, query := range []string{ftsCard.PackageName, strings.ToUpper(ftsCard.PackageName), ftsCard.PackageName[1 : len(ftsCard.PackageName)-1]} {
+		found, err := repo.SearchByText(ctx, storeCode, query, 5, time.Hour)
+		if err != nil || len(found) == 0 || found[0].PackageName != ftsCard.PackageName {
+			t.Fatalf("package fragment %q: results=%+v err=%v", query, found, err)
+		}
+	}
+	for _, query := range []string{"%", "__missing_fragment__"} {
+		found, err := repo.SearchByText(ctx, storeCode, query, 5, time.Hour)
+		if err != nil || len(found) != 0 {
+			t.Fatalf("literal fragment %q: %+v %v", query, found, err)
+		}
+	}
+
 }
