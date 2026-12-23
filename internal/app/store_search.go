@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 	"sync"
 	"time"
 
@@ -37,20 +38,32 @@ func NewStoreSearch(searchers map[string]Searcher, providers map[string]Provider
 	return &StoreSearch{Searchers: searchers, Providers: providers, SearchTimeout: 9 * time.Second, CheckTimeout: 2 * time.Second}
 }
 
+// Sources follow the requested order. Availability always uses the same store
+// order, regardless of which provider supplied the first card for the package.
+var searchStores = [...]string{"google_play", "rustore", "apkpure"}
+
+func ValidSearchStore(store string) bool {
+	return slices.Contains(searchStores[:], store)
+}
+
+func (r *SearchResult) confirm(store string) {
+	for i, ref := range r.Stores {
+		if ref.Store == store {
+			r.Stores[i] = StoreRef{Store: store, PackageName: r.PackageName, Status: "ok"}
+			return
+		}
+	}
+}
+
 func ResultsForStore(store string, cards []model.App) []SearchResult {
 	results := make([]SearchResult, 0, len(cards))
 	for _, card := range cards {
-		refs := []StoreRef{{Store: "google_play", Status: "unknown"}, {Store: "rustore", Status: "unknown"}}
-		if store == "apkpure" {
-			refs = append(refs, StoreRef{Store: "apkpure", Status: "unknown"})
+		result := SearchResult{App: card, Stores: make([]StoreRef, len(searchStores))}
+		for i, code := range searchStores {
+			result.Stores[i] = StoreRef{Store: code, Status: "unknown"}
 		}
-		for i := range refs {
-			if refs[i].Store == store {
-				refs[i].PackageName = card.PackageName
-				refs[i].Status = "ok"
-			}
-		}
-		results = append(results, SearchResult{App: card, Stores: refs})
+		result.confirm(store)
+		results = append(results, result)
 	}
 	return results
 }
@@ -106,11 +119,7 @@ func (s *StoreSearch) Search(ctx context.Context, query string, stores []string,
 		sources = append(sources, SearchSource{Store: store, Status: "ok"})
 		for _, result := range ResultsForStore(store, res.cards) {
 			if pos, exists := positions[result.PackageName]; exists {
-				for j, ref := range result.Stores {
-					if ref.Status == "ok" {
-						results[pos].Stores[j] = ref
-					}
-				}
+				results[pos].confirm(store)
 				continue
 			}
 			positions[result.PackageName] = len(results)
@@ -120,20 +129,31 @@ func (s *StoreSearch) Search(ctx context.Context, query string, stores []string,
 	if successful == 0 {
 		return nil, sources, errors.Join(failures...)
 	}
-	s.Enrich(ctx, results)
+	s.enrich(ctx, results, sources)
 	return results, sources, nil
 }
 
-// Enrich verifies the same ID in the other store. Different IDs need an explicit mapping.
+// Enrich verifies the same ID in other stores. Different IDs need an explicit mapping.
 // Optional checks have one shared deadline and never discard successful search results.
 func (s *StoreSearch) Enrich(ctx context.Context, results []SearchResult) {
+	s.enrich(ctx, results, nil)
+}
+
+func (s *StoreSearch) enrich(ctx context.Context, results []SearchResult, sources []SearchSource) {
+	// Do not retry an unavailable store once for every successful result.
+	unavailable := make(map[string]bool)
+	for _, source := range sources {
+		if source.Status == "unavailable" {
+			unavailable[source.Store] = true
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, s.CheckTimeout)
 	defer cancel()
 	type check struct{ result, store int }
-	jobs := make(chan check, len(results)*2)
+	jobs := make(chan check, len(results)*len(searchStores))
 	for i, result := range results {
 		for j, ref := range result.Stores {
-			if ref.Status == "unknown" && s.Providers[ref.Store] != nil {
+			if ref.Status == "unknown" && !unavailable[ref.Store] && s.Providers[ref.Store] != nil {
 				jobs <- check{i, j}
 			}
 		}

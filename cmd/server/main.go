@@ -80,11 +80,11 @@ func run(ctx context.Context) error {
 	ru := rustore.Client{HTTP: &http.Client{Timeout: 10 * time.Second}}
 	ruCatalog := app.NewCatalog(ru, ru, cards, "rustore", cacheTTL).WithSearchTTL(searchTTL)
 	apk := apkpure.Client{}
-	apkCatalog := app.NewCatalog(apk, nil, cards, "apkpure", cacheTTL)
+	apkCatalog := app.NewCatalog(apk, apk, cards, "apkpure", cacheTTL).WithSearchTTL(searchTTL).WithSearchOrderCache()
 	handler := httpapi.NewHandler(catalog, 10*time.Second)
 	storeSearch := app.NewStoreSearch(
-		map[string]app.Searcher{"google_play": catalog, "rustore": ruCatalog},
-		map[string]app.Provider{"google_play": catalog, "rustore": ruCatalog},
+		map[string]app.Searcher{"google_play": catalog, "rustore": ruCatalog, "apkpure": apkCatalog},
+		map[string]app.Provider{"google_play": catalog, "rustore": ruCatalog, "apkpure": apkCatalog},
 	)
 	searchHandler := httpapi.NewSearchHandler(catalog, catalog, 12*time.Second).
 		WithRuStore(ruCatalog).WithAPKPure(apkCatalog).WithStoreSearch(storeSearch)

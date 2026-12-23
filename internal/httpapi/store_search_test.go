@@ -23,12 +23,15 @@ func TestSearchStoreFiltersAndMetadata(t *testing.T) {
 		{"default", "", []string{"google_play"}},
 		{"RuStore", "&stores=rustore", []string{"rustore"}},
 		{"both", "&stores=google_play,rustore", []string{"google_play", "rustore"}},
+		{"APKPure", "&stores=apkpure", []string{"apkpure"}},
+		{"three", "&stores=google_play%2Crustore%2Capkpure", []string{"google_play", "rustore", "apkpure"}},
+		{"APKPure first", "&stores=apkpure,google_play", []string{"apkpure", "google_play"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			called := make(chan string, 2)
+			called := make(chan string, 3)
 			searchers := make(map[string]app.Searcher)
 			providers := make(map[string]app.Provider)
-			for _, store := range []string{"google_play", "rustore"} {
+			for _, store := range []string{"google_play", "rustore", "apkpure"} {
 				searchers[store] = searcherFunc(func(_ context.Context, q string, n int) ([]model.App, error) {
 					called <- store
 					if q != "telegram" || n != 5 {
@@ -52,6 +55,9 @@ func TestSearchStoreFiltersAndMetadata(t *testing.T) {
 			}
 			if w.Code != 200 || body.Query != "telegram" || len(body.Results) != 1 || body.Results[0].Name != tc.want[0] || len(body.Sources) != len(tc.want) {
 				t.Fatalf("HTTP %d body=%s", w.Code, w.Body)
+			}
+			if len(body.Results[0].Stores) != 3 {
+				t.Fatalf("availability = %+v", body.Results[0].Stores)
 			}
 			if len(called) != len(tc.want) {
 				t.Fatalf("called %d stores", len(called))
@@ -80,7 +86,7 @@ func TestSearchRejectsInvalidStoreFilters(t *testing.T) {
 		return nil, nil
 	})
 	h := httpapi.NewSearchHandler(never, nil, time.Second).WithStoreSearch(app.NewStoreSearch(map[string]app.Searcher{"google_play": never}, nil))
-	for _, query := range []string{"q=test&stores=", "q=test&stores=apkpure", "q=test&stores=other", "q=test&stores=rustore,rustore", "q=test&stores=rustore&stores=google_play", "q=test&stores=google_play,"} {
+	for _, query := range []string{"q=test&stores=", "q=test&stores=apkpure,apkpure", "q=test&stores=appgallery", "q=test&stores=other", "q=test&stores=rustore,rustore", "q=test&stores=rustore&stores=google_play", "q=test&stores=google_play,"} {
 		w := httptest.NewRecorder()
 		h.Search(w, httptest.NewRequest("GET", "/api/search?"+query, nil))
 		if w.Code != 400 {
@@ -176,4 +182,32 @@ func TestAPKPureSearchLinkErrors(t *testing.T) {
 			t.Fatalf("want empty results, got HTTP %d %s", w.Code, w.Body)
 		}
 	}
+}
+
+func TestAPKPureSearchUnavailable(t *testing.T) {
+	service := app.NewStoreSearch(map[string]app.Searcher{
+		"apkpure": searcherFunc(func(context.Context, string, int) ([]model.App, error) {
+			return nil, errors.New("APKPure returned HTTP 403")
+		}),
+		"rustore": searcherFunc(func(context.Context, string, int) ([]model.App, error) {
+			return []model.App{{PackageName: "com.Same", Name: "RuStore"}}, nil
+		}),
+	}, nil)
+	h := httpapi.NewSearchHandler(nil, nil, time.Second).WithStoreSearch(service)
+	w := httptest.NewRecorder()
+	h.Search(w, httptest.NewRequest("GET", "/api/search?q=test&stores=apkpure,rustore", nil))
+	var body struct {
+		Sources []app.SearchSource `json:"sources"`
+		Results []app.SearchResult `json:"results"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	want := []app.SearchSource{{Store: "apkpure", Status: "unavailable"}, {Store: "rustore", Status: "ok"}}
+	if w.Code != 200 || len(body.Results) != 1 || body.Results[0].Name != "RuStore" || !slices.Equal(body.Sources, want) {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body)
+	}
+	w = httptest.NewRecorder()
+	h.Search(w, httptest.NewRequest("GET", "/api/search?q=test&stores=apkpure", nil))
+	assertError(t, w, 502, "Не удалось выполнить поиск в выбранных магазинах")
 }
